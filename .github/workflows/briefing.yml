@@ -74,6 +74,21 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The TIP of main, not the commit this run was triggered against.
+          #
+          # A scheduled run is pinned to the SHA it was queued at, and the
+          # concurrency group above means a queued run resumes the moment the
+          # run ahead of it has pushed — precisely when that pin is stale. On
+          # 2026-12-03 run #329's job started three seconds after #328 pushed
+          # the day's edition, checked out the commit before it, concluded the
+          # edition was missing, and spent 39 minutes building a duplicate it
+          # could not then push.
+          #
+          # Only when the run is on main. A dispatch from a feature branch
+          # still gets that branch, so testing a change to the pipeline is not
+          # silently run against main's copy of the scripts.
+          ref: ${{ github.ref_name == 'main' && 'main' || github.ref }}
 
       - uses: actions/setup-python@v5
         with:
@@ -253,6 +268,7 @@ jobs:
           retention-days: 14
 
       - name: Commit and push
+        id: push
         if: steps.gate.outputs.should_run == 'true' && !inputs.dry_run && steps.verify.outputs.code != '1'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -269,7 +285,28 @@ jobs:
           git remote set-url origin \
             "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
 
-          git add -- "${{ steps.gate.outputs.pdf_path }}"
+          PDF='${{ steps.gate.outputs.pdf_path }}'
+
+          # Did another run publish this edition while this one was generating?
+          # The checkout above closes the common case, but not the window from
+          # the gate's decision to this push — a run forty minutes long can
+          # still be overtaken. Checking here turns that into a clean skip
+          # rather than the add/add conflict on a binary PDF that git cannot
+          # merge, and which failed run #329 on 2026-12-03.
+          #
+          # "published=no" is what stops the delivery step below: the edition
+          # is already out, dispatched by whoever published it, and dispatching
+          # again would send every subscriber a second copy.
+          git fetch --quiet origin main
+          if git cat-file -e "origin/main:${PDF}" 2>/dev/null; then
+            echo "published=no" >> "$GITHUB_OUTPUT"
+            echo "::notice::${{ steps.gate.outputs.edition_date }} was already" \
+                 "published by another run. This run's copy is discarded and" \
+                 "nothing is delivered — the edition is already out."
+            exit 0
+          fi
+
+          git add -- "${PDF}"
 
           # subscribers.json is deliberately NOT added here. It is owned by
           # subscriptions.yml, which polls every few minutes; two writers would
@@ -288,11 +325,32 @@ jobs:
           git commit -m "$MSG" -m "Covers ${{ steps.gate.outputs.sessions_covered }}, cutoff ${{ steps.gate.outputs.cutoff_et }}."
 
           # A run takes ~18 minutes, so main may have moved underneath it.
-          git pull --rebase --autostash origin main
+          if ! git pull --rebase --autostash origin main; then
+            # One cause is expected: another run published this same edition in
+            # the window since the check above, which is an add/add conflict on
+            # the PDF. Binary, so git cannot merge it — but it is not a failure
+            # of this run's work, and the edition is already out.
+            UNMERGED="$(git diff --name-only --diff-filter=U || true)"
+            git rebase --abort 2>/dev/null || true
+            if [ "$UNMERGED" = "$PDF" ]; then
+              echo "published=no" >> "$GITHUB_OUTPUT"
+              echo "::notice::${{ steps.gate.outputs.edition_date }} was" \
+                   "published by another run while this one was pushing." \
+                   "Discarded; nothing delivered."
+              exit 0
+            fi
+            echo "::error::Rebase onto main failed on something other than a" \
+                 "duplicate edition. Unmerged: ${UNMERGED:-(none)}"
+            exit 1
+          fi
           git push origin HEAD:main
+          echo "published=yes" >> "$GITHUB_OUTPUT"
 
       - name: Deliver to Telegram
-        if: steps.gate.outputs.should_run == 'true' && !inputs.dry_run && steps.verify.outputs.code != '1'
+        # published == 'yes' matters as much as the rest: on a skip the edition
+        # is already out and already delivered, so dispatching here would send
+        # every subscriber a second copy of the same briefing.
+        if: steps.gate.outputs.should_run == 'true' && !inputs.dry_run && steps.verify.outputs.code != '1' && steps.push.outputs.published == 'yes'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -309,7 +367,9 @@ jobs:
           echo "Dispatched delivery for ${{ steps.gate.outputs.pdf_path }}"
 
       - name: Report a rejected spec update
-        if: steps.verify.outputs.code == '2' && !inputs.dry_run
+        # Not on a skip: this says the briefing "shipped", which is true of the
+        # run that published it, not of one whose copy was discarded.
+        if: steps.verify.outputs.code == '2' && !inputs.dry_run && steps.push.outputs.published == 'yes'
         env:
           TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
