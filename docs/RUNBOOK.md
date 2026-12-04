@@ -21,9 +21,43 @@ about four hours after the US close — and every later fire that day stops on
 | | 03:17 | 10:17 | 22:17 | skips — already published |
 | | 04:17 | 11:17 | 23:17 | skips — already published |
 
-Four usable chances in each half of the year. The set spans five hours because
-the ET cutoff slides with US daylight saving: summer uses the first four,
-winter the last four.
+The set spans five hours because the ET cutoff slides with US daylight saving:
+summer uses the first four, winter the last four.
+
+**The crons are not the primary trigger, and now yield to it.** A scheduled
+task on Anthropic's scheduler dispatches the workflow at **:20 past the
+cutoff hour** — 20:20 ET in either season, which is why there are two of them,
+one per half of the year. The crons exist because GitHub's scheduler drops
+fires; the task exists because it does not.
+
+Those two sat three minutes apart. In winter the `17 1` cron is 20:17 ET and
+the task dispatches at 20:20, so both were in flight at once: the concurrency
+group queued the second, it resumed with a checkout pinned to the commit
+before the first one's push, decided the edition was missing, and spent ~19
+minutes rebuilding it before failing to push. That is what happened on
+**2026-12-03** and **2026-12-04**. It had been surviving only because GitHub is
+usually late enough that the task wins outright and the late fire finds the
+edition already published — and on 12-04 a fire nominally at 19:17 ET arrived
+53 minutes late at 20:10, which cleared the cutoff by eleven minutes and made
+a fire designed to be refused into the producer.
+
+So `gate.py` skips a `schedule`-triggered run until it is **30 minutes** past
+the cutoff (`FALLBACK_GRACE_MIN`). That number sits above the primary's +20 and
+below the next cron's +77, so the task always goes first and the crons still
+cover a genuine miss, an hour later. A `workflow_dispatch` never yields —
+neither the task nor a person is made to wait.
+
+| | fires at (ET) | minutes past cutoff | outcome |
+|---|---|---|---|
+| scheduled task | 20:20 | +20 | **runs** — the primary |
+| cron `17 0`/`17 1` | 19:17 / 20:17 | too early / +17 | skips |
+| cron, next slot | 21:17 | +77 | runs only if the primary missed |
+| later crons | 22:17, 23:17 | +137, +197 | skip — already published |
+
+Three cron retries behind the primary, so four independent chances in all.
+`scripts/test_gate.py` asserts that count against the cron list in the
+workflow itself, so trimming a cron fails the suite rather than quietly
+removing the morning's last retry.
 
 **GitHub's scheduler is genuinely unreliable, not just slightly late.** The
 first scheduled run of this workflow fired **2h 43m** after its cron time, from
