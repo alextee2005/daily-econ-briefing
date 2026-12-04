@@ -108,7 +108,12 @@ jobs:
       - name: Decide whether to run
         id: gate
         run: |
+          # --event lets the gate tell the primary trigger from the fallback.
+          # The scheduled task dispatches at :20 past the cutoff; the crons here
+          # are a retry net and yield to it. The policy lives in gate.py, which
+          # is tested, rather than in this expression.
           python3 scripts/gate.py \
+            --event "${{ github.event_name }}" \
             ${{ inputs.force && '--force' || '' }} \
             ${{ inputs.edition_date != '' && format('--edition-date {0}', inputs.edition_date) || '' }}
 
