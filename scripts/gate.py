@@ -40,6 +40,33 @@ REPO = Path(__file__).resolve().parent.parent
 # session that just closed. 16:00 close + 4h = 20:00.
 CUTOFF_HOUR_ET = 20
 
+# --- right of way ----------------------------------------------------------
+# The workflow's own cron entries are a FALLBACK. The primary trigger is a
+# scheduled task on Anthropic's scheduler, which dispatches the workflow at
+# :20 past the cutoff hour — 20:20 ET on both sides of the US clock change,
+# which is why there are two of them, one per half of the year.
+#
+# Those two schedules sit three minutes apart. In winter the `17 1` cron is
+# 20:17 ET and the task dispatches at 20:20 ET, so a punctual cron fire and
+# the primary are both in flight at once; the concurrency group then queues
+# the second, it resumes with a checkout pinned to the commit before the
+# first one's push, decides the edition is missing, and spends ~19 minutes
+# rebuilding it. That is what failed on 2026-12-03 and 2026-12-04. It had
+# been surviving only because GitHub's scheduler is usually late enough that
+# the task wins outright and the late fire finds the edition published.
+#
+# So a fallback fire yields: it skips until it is this many minutes past the
+# cutoff. 30 is chosen to sit above the primary's +20 and below the next
+# cron's +77 (21:17 ET in winter), so the primary always goes first and the
+# fallback still covers a genuine miss — an hour later, which is the right
+# trade for a trigger that has not missed a weekday in thirty tries.
+FALLBACK_GRACE_MIN = 30
+
+# GitHub event names that are a fallback rather than the primary trigger. A
+# workflow_dispatch is the primary (or a human, who should not be made to
+# wait); anything else is a cron retry.
+FALLBACK_EVENTS = frozenset({"schedule"})
+
 EDITION_RE = re.compile(r"^Daily_Economic_Briefing_(\d{4}-\d{2}-\d{2}|\d{8})(?:_.*)?\.pdf$")
 SPEC_RE = re.compile(r"^daily-economic-briefing-spec-(\d{4}-\d{2}-\d{2}T\d{4}Z)\.md$")
 
@@ -91,7 +118,8 @@ def latest_spec(repo: Path) -> Path:
     return max(specs)[1]
 
 
-def decide(now_utc: datetime, repo: Path, force: bool, edition_date: date | None):
+def decide(now_utc: datetime, repo: Path, force: bool, edition_date: date | None,
+           event: str = ""):
     now_et = now_utc.astimezone(ET)
     ed_date = edition_date or now_utc.date()
     prev_ed = latest_edition_date(repo)
@@ -104,6 +132,17 @@ def decide(now_utc: datetime, repo: Path, force: bool, edition_date: date | None
             return skip(f"too early — {now_et:%H:%M} ET is before the {CUTOFF_HOUR_ET}:00 ET cutoff")
         if prev_ed == ed_date:
             return skip(f"edition {ed_date} already published")
+        # Checked after "already published" so that the common case — a later
+        # retry finding the work done — still reports the reason that explains
+        # itself, rather than one about waiting for a trigger that has been.
+        if event in FALLBACK_EVENTS:
+            past = (now_et.hour - CUTOFF_HOUR_ET) * 60 + now_et.minute
+            if past < FALLBACK_GRACE_MIN:
+                return skip(
+                    f"yielding — {now_et:%H:%M} ET is {past}m past the cutoff and this "
+                    f"is a fallback fire; the scheduled task dispatches at :20 and gets "
+                    f"right of way until {FALLBACK_GRACE_MIN}m"
+                )
 
     # The window ends with the session that has actually closed. On the normal
     # schedule now_et.hour is always >= 20, so this is today and the branch is a
@@ -159,6 +198,10 @@ def main() -> int:
     ap.add_argument("--now", help="ISO-8601 UTC instant; defaults to the real clock")
     ap.add_argument("--force", action="store_true", help="bypass all three skip checks")
     ap.add_argument("--edition-date", help="override the edition date (YYYY-MM-DD)")
+    ap.add_argument("--event", default="",
+                    help="the GitHub event that triggered this run. 'schedule' marks "
+                         "it a fallback fire, which yields to the primary trigger for "
+                         "the first %d minutes past the cutoff." % FALLBACK_GRACE_MIN)
     ap.add_argument("--repo", default=str(REPO))
     args = ap.parse_args()
 
@@ -169,7 +212,7 @@ def main() -> int:
     )
     ed = date.fromisoformat(args.edition_date) if args.edition_date else None
 
-    out = decide(now, Path(args.repo), args.force, ed)
+    out = decide(now, Path(args.repo), args.force, ed, args.event)
 
     lines = [f"{k}={v}" for k, v in out.items()]
     print("\n".join(lines))

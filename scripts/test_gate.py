@@ -11,6 +11,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gate  # noqa: E402
 from gate import decide  # noqa: E402
 
 
@@ -123,24 +124,36 @@ print(f"{'PASS' if passed else 'FAIL'}  next spec sorts after current "
 # The winter count is the one that matters. Two entries looked like redundancy
 # but gave only ONE usable fire in EST, because 00:17 UTC is 19:17 there and
 # always too early: half the year had no second chance at all.
+#
+# This asked for four usable cron fires when the crons were the only trigger
+# there was. They are not: a scheduled task dispatches at :20 past the cutoff
+# and has not missed a weekday in thirty. The right-of-way rule now stands the
+# nearest cron down — it was three minutes behind that task and could only
+# race it — which leaves three cron retries behind the primary rather than
+# four. Counting the primary, the morning still has four independent chances,
+# and that is asserted below rather than left as a claim in a comment.
 WORKFLOW = Path(__file__).resolve().parent.parent / ".github/workflows/briefing.yml"
 slots = sorted(
     (int(h), int(m))
     for m, h in re.findall(r'^\s*- cron:\s*"(\d+)\s+(\d+) \* \* 1-5"', WORKFLOW.read_text(), re.M)
 )
 
-MIN_CHANCES = 4
+MIN_CHANCES = 3
+PRIMARY_TRIGGERS = 1   # the scheduled task that dispatches at :20 past
 for label, fire_day, prior in [
     ("EDT", date(2026, 7, 14), "2026-07-13"),
     ("EST", date(2026, 12, 15), "2026-12-14"),
 ]:
     with tempfile.TemporaryDirectory() as td:
         repo = fake_repo(Path(td), [prior], SPEC)
-        ran, early, published = [], [], []
+        ran, early, published, yielded = [], [], [], []
+        # event="schedule", because that is what every one of these fires
+        # really is. Modelling them as eventless hid the right-of-way rule
+        # from the one test that walks the whole day.
         for hour, minute in slots:
             now = datetime(fire_day.year, fire_day.month, fire_day.day, hour, minute,
                            tzinfo=timezone.utc)
-            got = decide(now, repo, False, None)
+            got = decide(now, repo, False, None, "schedule")
             if got["should_run"] == "true":
                 ran.append(hour)
                 # Stand in for the run committing its edition, so the fires
@@ -149,21 +162,92 @@ for label, fire_day, prior in [
                  f"Daily_Economic_Briefing_{got['edition_date']}.pdf").write_bytes(b"%PDF-1.4\n")
             elif "too early" in got["skip_reason"]:
                 early.append(hour)
+            elif "yielding" in got["skip_reason"]:
+                yielded.append(hour)
             else:
                 published.append(hour)
 
-    chances = len(slots) - len(early)
+    chances = len(slots) - len(early) - len(yielded)
     for desc, passed in [
         (f"{label}: exactly one fire produces the edition (at {ran[0]:02d}:{slots[0][1]:02d}Z)"
          if ran else f"{label}: exactly one fire produces the edition",
          len(ran) == 1),
         (f"{label}: every later fire stops on 'already published' "
          f"({len(published)} of them)", len(published) == chances - 1),
-        (f"{label}: at least {MIN_CHANCES} usable chances (got {chances})",
-         chances >= MIN_CHANCES),
+        (f"{label}: at least {MIN_CHANCES} cron retries behind the primary "
+         f"(got {chances})", chances >= MIN_CHANCES),
+        (f"{label}: at least 4 independent chances in all, primary included "
+         f"(got {chances + PRIMARY_TRIGGERS})",
+         chances + PRIMARY_TRIGGERS >= 4),
+        # The fire three minutes before the primary dispatch must stand aside.
+        # It is the one that raced and lost on 2026-12-03 and 2026-12-04.
+        (f"{label}: the fire inside the primary's window yields "
+         f"({len(yielded)} of them)", len(yielded) == 1),
     ]:
         failures += not passed
         print(f"{'PASS' if passed else 'FAIL'}  {desc}")
+
+# --- right of way: the fallback crons yield to the primary trigger ---------
+# The workflow's crons are a retry net; the primary is a scheduled task that
+# dispatches at :20 past the cutoff. They sat three minutes apart, so both
+# were in flight at once, the concurrency group queued the second, and it
+# resumed with a stale checkout and rebuilt an edition that already existed —
+# 19 wasted minutes and a failure alarm, twice, on 2026-12-03 and -04.
+#
+# Asserted at real instants from those incidents rather than at synthetic
+# offsets, so the test fails if the rule stops covering what it was written
+# for.
+with tempfile.TemporaryDirectory() as td:
+    repo = fake_repo(Path(td), ["2026-12-03"], SPEC)
+
+    def at(iso, event):
+        got = decide(datetime.fromisoformat(iso), repo, False, None, event)
+        return got["should_run"], got["skip_reason"]
+
+    for desc, iso, event, want_run, want_in in [
+        # The fire that actually caused 2026-12-04: the 00:17 cron, nominally
+        # 19:17 ET and meant to be refused, delivered 53 minutes late at 20:10.
+        ("the late cron that caused 2026-12-04 now yields",
+         "2026-12-04T01:10:46+00:00", "schedule", "false", "yielding"),
+        # And the punctual one, which races the primary by three minutes.
+        ("so does a punctual 20:17 ET cron, 3 minutes before the primary",
+         "2026-12-04T01:17:00+00:00", "schedule", "false", "yielding"),
+        # The primary itself must not be delayed by its own rule.
+        ("the primary dispatch at 20:20 ET runs",
+         "2026-12-04T01:20:38+00:00", "workflow_dispatch", "true", ""),
+        # Nor a person, who is not a fallback and should not be made to wait.
+        ("a human run inside the window is not made to wait",
+         "2026-12-04T01:05:00+00:00", "workflow_dispatch", "true", ""),
+        # The fallback must still work when the primary genuinely misses.
+        ("the 21:17 ET cron still covers a missed primary",
+         "2026-12-04T02:17:00+00:00", "schedule", "true", ""),
+        # An unset event is not a fallback: gate.py run by hand stays usable.
+        ("an unspecified event is treated as primary, not fallback",
+         "2026-12-04T01:10:46+00:00", "", "true", ""),
+        # Boundaries.
+        ("a fallback at exactly +30m runs",
+         "2026-12-04T01:30:00+00:00", "schedule", "true", ""),
+        ("a fallback at +29m still yields",
+         "2026-12-04T01:29:00+00:00", "schedule", "false", "yielding"),
+        # Yielding must never outrank the clock: before the cutoff it is still
+        # "too early", which is the more accurate reason.
+        ("before the cutoff the reason stays 'too early'",
+         "2026-12-04T00:17:00+00:00", "schedule", "false", "too early"),
+    ]:
+        run, reason = at(iso, event)
+        passed = run == want_run and want_in in reason
+        failures += not passed
+        print(f"{'PASS' if passed else 'FAIL'}  {desc}")
+        if not passed:
+            print(f"      want should_run={want_run} reason containing {want_in!r}")
+            print(f"      got  should_run={run} reason={reason!r}")
+
+    # The grace has to sit between the primary and the next cron, or the rule
+    # either fails to separate them or disables the fallback entirely.
+    passed = 20 < gate.FALLBACK_GRACE_MIN < 77
+    failures += not passed
+    print(f"{'PASS' if passed else 'FAIL'}  the grace sits between the primary (+20m) "
+          f"and the next cron (+77m): {gate.FALLBACK_GRACE_MIN}m")
 
 print(f"\n{failures} failure(s)")
 sys.exit(1 if failures else 0)
