@@ -67,11 +67,52 @@ Stable across many editions; don't tighten it without evidence of overflow.
   starting fresh on the next despite obvious room remaining. `grep -n
   pagebreak` before troubleshooting anything else: the count should be 1, or 0
   on a spillover edition, never 2.
-- `<thead>` on the two-column tables pushes the layout to 5 pages — leave header
-  rows as plain `<tr>`.
+- **Every table's header row goes in `<thead>`**, so that a table running onto
+  a second page repeats its header there. Without it the continuation page
+  shows bare rows and the reader has to page back to learn what the columns
+  are.
+
+  This reverses an older rule in this file, which said `<thead>` pushed the
+  layout to five pages and that header rows must stay plain `<tr>`. Measured
+  against the Chromium this pipeline actually renders with, on a document
+  whose table straddles a page break: plain `<tr>` and `<thead>` both produce
+  the same page count, and only `<thead>` repeats the header. The note was
+  true of an older build; it is not true now, and leaving it would have kept a
+  real defect in place to avoid a cost that no longer exists. Re-measure before
+  reversing it again.
 - The `~` character renders as a minus-like glyph at these point sizes. Write
   "approx." from the start; the late-added line outside the main drafting pass
   is where a stray one usually slips in.
+
+## Dates and numbers in the body
+
+**Dates: `dd MMM yyyy`.** Zero-padded day, three-letter month, four-digit
+year — `04 Dec 2026`, not `4 December 2026` and not `Dec 4`. A date range
+inside one month states the month once: `03–04 Dec 2026`. In a table's Date
+column the year may be dropped where every row is in the current year, but the
+`dd MMM` order never changes.
+
+**This applies to the body only.** The document's title block — the `<h1>` and
+the `.meta` line under it carrying the edition date, window, cutoff and edition
+number — keeps the long form it has always used (`Tuesday 15 September 2026`).
+That line is the masthead and reads as one; the rule exists for the dates
+scattered through sections 1–6 and the annexes, where a consistent short form
+is what makes them scannable.
+
+**Numbers: decimals, never fractions.** A quantity is written `0.50`, not `½`;
+`0.875`, not `7/8`. A Treasury quote in 32nds is converted before it is
+printed — `99-16` becomes `99.50` — because the 32nds convention is unreadable
+to anyone who does not already know it, and this briefing is read by someone
+who wants the number.
+
+Three things are fraction-*shaped* and are deliberately left alone, because
+they are not quantities:
+
+| left as-is | why |
+|---|---|
+| `25/25 sources clean` | a tally. "1.00 sources clean" says nothing |
+| `Dec 7/8` | two dates, not one number |
+| `Friday half-day` | a kind of trading session, not a measurement |
 
 ## The policy-rate table (Section 3)
 

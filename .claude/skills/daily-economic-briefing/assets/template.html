@@ -18,6 +18,14 @@
   table { border-collapse:collapse; width:100%; font-size:7.4pt; margin-bottom:3px; text-align:left; }
   table td, table th { text-align:left; padding:1.8px 3px; border-bottom:.5px solid #ccc; }
   table th { background:#eef1f6; font-weight:bold; color:#12233f; }
+  /* A table that runs onto a second page repeats its header there. This is
+     Chromium's default for thead, stated explicitly so that it survives
+     someone tidying the stylesheet. Measured on this pipeline's own Chromium:
+     adding thead does not change the page count. */
+  table thead { display:table-header-group; }
+  /* And a row is not split across the break, which would otherwise put half a
+     row under the repeated header. */
+  table tr { break-inside:avoid; }
   tr:nth-child(even) td { background:#f7f8fa; }
   ul.bullets { margin:1px 0 2px 14px; padding:0; }
   ul.bullets li { margin-bottom:1.4px; text-align:justify; }
@@ -70,20 +78,20 @@
 <h2>2. Equities and earnings</h2>
 <!-- Single stocks only. No sector or ETF material here — it belongs above. -->
 <div class="chart-wrap"><img src="chart1_movers.png" alt="Single-stock movers"></div>
-<table><tr><th>Ticker</th><th>Move</th><th>Driver</th></tr></table>
+<table><thead><tr><th>Ticker</th><th>Move</th><th>Driver</th></tr></thead></table>
 
 <h2>3. Macro, policy and rates</h2>
-<table><tr><th>Central bank</th><th>Policy rate</th><th>Last change</th><th>Next decision</th></tr></table>
+<table><thead><tr><th>Central bank</th><th>Policy rate</th><th>Last change</th><th>Next decision</th></tr></thead></table>
 <p>…</p>
 
 <h2>4. Commodities and FX</h2>
-<table><tr><th>Instrument</th><th>Level</th><th>Chg</th><th>Note</th></tr></table>
+<table><thead><tr><th>Instrument</th><th>Level</th><th>Chg</th><th>Note</th></tr></thead></table>
 
 <h2>5. Derivatives, volatility and positioning</h2>
 <p>…</p>
 
 <h2>6. The day ahead</h2>
-<table><tr><th>Date</th><th>Event</th><th>Consensus / context</th></tr></table>
+<table><thead><tr><th>Date</th><th>Event</th><th>Consensus / context</th></tr></thead></table>
 <h3>Sector setup we take into [session]</h3>
 <ul class="bullets"><li>…</li></ul>
 
