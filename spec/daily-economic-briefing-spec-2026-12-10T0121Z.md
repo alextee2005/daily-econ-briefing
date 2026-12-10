@@ -56,7 +56,10 @@ failed run) lives in `docs/RUNBOOK.md`, not here.
   settled; stop re-confirming this specific rule every edition unless a future
   edition is caught getting it wrong again. Edition 81 read "Thursday 10
   December 2026," covering Wednesday 9 December's session — confirmed correct
-  (`date -d "2026-12-10" +%A` = Thursday).
+  (`date -d "2026-12-10" +%A` = Thursday). **The body's new `dd MMM yyyy` rule
+  does NOT apply to this line** — see "Confirmed format (locked)". The date
+  line stays long-form; only the dates inside sections 1-6 and the annexes are
+  abbreviated.
 - **The window line must start at the given research-window start, not
   earlier.** The reusable phrasing pattern (state the given window bounds
   first, the actual session covered in parenthetical) has now run clean for
@@ -820,6 +823,26 @@ single-stock coverage to make room for the sector section.
   render** to converge — sections 1-6 ended cleanly on page 3 and the forced
   pagebreak opened a clean page 4 for the annex, the standard non-spillover
   case.
+- **Dates in the body: `dd MMM yyyy`.** Zero-padded day, three-letter month,
+  four-digit year — `04 Dec 2026`, never `4 December 2026` and never `Dec 4`.
+  A range inside one month states the month once: `03–04 Dec 2026`. A table's
+  Date column may drop the year where every row is in the current year; the
+  `dd MMM` order never changes.
+
+  **The masthead is excluded and keeps its long form.** The `<h1>` and the
+  `.meta` line beneath it — edition date, window, research cutoff, edition
+  number — continue to read `Thursday 10 December 2026` exactly as the header
+  rule above requires. That rule and this one do not conflict: the masthead is
+  the long form, everything in sections 1-6 and the annexes is `dd MMM yyyy`.
+- **Numbers: decimals, never fractions.** `0.50`, not `½`. `0.875`, not `7/8`.
+  A Treasury quote in 32nds is converted before printing — `99-16` becomes
+  `99.50` — because the 32nds convention is unreadable to anyone who does not
+  already know it.
+
+  Three things are fraction-*shaped* and are deliberately left alone, because
+  none of them is a quantity: a source tally (`25/25 sources clean` — "1.00
+  sources clean" says nothing), date shorthand (`Dec 7/8` — two dates), and a
+  market half-day (`Friday half-day` — a kind of session). Do not "fix" these.
 - **No "So what" lines.** Interpretation lives in the 60-second read at the
   top, and inline only where a number is meaningless without it.
 - **Sources:** numbered inline references `[n]` in a small blue superscript
@@ -1237,8 +1260,18 @@ single-stock coverage to make room for the sector section.
   triggered at edition 81 — no overflow at all this edition.
   `column-fill`'s default (`balance`) remains the right choice; the `auto`
   experiment from edition 60 remains reverted.
-- `<thead>` on the two-column tables pushes the layout to 5 pages — leave
-  header rows as plain `<tr>`.
+- **Every table's header row goes in `<thead>`, so a table that runs onto a
+  second page repeats its header there.** The stylesheet carries
+  `table thead { display:table-header-group; }` and `table tr
+  { break-inside:avoid; }`.
+
+  **This REVERSES the long-standing rule in this slot**, which said `<thead>`
+  pushed the layout to five pages and that header rows must stay plain `<tr>`.
+  It was measured on this pipeline's own Chromium, filling the real template
+  with identical content so that the movers table straddled a page break:
+  plain `<tr>` and `<thead>` both rendered **3 pages**, and only `<thead>`
+  printed the header on the continuation page. The old note was true of an
+  older build. Do not reinstate it from memory; re-measure first.
 - **A markup-correctness trap, logged at edition 47: nest every
   `<sup class="ref">` tag inside a `<td>...</td>` pair, never as a sibling of
   one inside a `<tr>`.** Editions 55 through 81 all ran the proactive grep

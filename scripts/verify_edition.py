@@ -159,6 +159,54 @@ def verify_pdf(pdf: Path, html: Path, repo: Path) -> bool:
     return good
 
 
+# Long-form dates belong to the masthead only; the body uses dd MMM yyyy.
+LONG_DATE_RE = re.compile(
+    r"\b\d{1,2}\s+(January|February|March|April|May|June|July|August|September"
+    r"|October|November|December)\s+\d{4}\b")
+
+# A header row that is not wrapped in <thead> does not repeat when its table
+# runs onto a second page.
+BARE_HEADER_RE = re.compile(r"<table[^>]*>\s*<tr>\s*<th", re.I)
+
+
+def house_style_notes(pdf: Path, html: Path) -> None:
+    """Advisory checks on the two house-style rules a render can get wrong.
+
+    Advisory on purpose. A date left long or a header row left outside
+    <thead> is a cosmetic fault, and withholding an otherwise-good briefing
+    over one is the wrong trade — the same reasoning as the spec-size
+    threshold. These print and never change the exit code.
+    """
+    if html.is_file():
+        bare = len(BARE_HEADER_RE.findall(html.read_text(encoding="utf-8", errors="replace")))
+        if bare:
+            print(f"  NOTE  {bare} table header row(s) are not inside <thead>, so they "
+                  f"will not repeat if the table runs onto a second page")
+
+    # Deliberately catches everything short of an interrupt. A broken pypdf
+    # install raises pyo3_runtime.PanicException, which is not an Exception at
+    # all, so `except ImportError` — and even `except Exception` — sails past
+    # it and this advisory check takes the whole verification down with it.
+    # Found by running it in a container whose pypdf was half-built. An
+    # advisory check that can fail a good briefing is worse than no check.
+    try:
+        from pypdf import PdfReader
+        text = "\n".join(pg.extract_text() or "" for pg in PdfReader(str(pdf)).pages)
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except BaseException as exc:  # noqa: BLE001 — see above
+        print(f"  NOTE  skipped the long-date check: {type(exc).__name__}")
+        return
+    # One is the masthead and correct. More than that is usually a body date
+    # that was not abbreviated — but a source title in Annex C can legitimately
+    # carry a long date, which is why this only ever prints.
+    found = LONG_DATE_RE.findall(text)
+    if len(found) > 1:
+        print(f"  NOTE  {len(found)} long-form dates in the PDF; the masthead is the only "
+              f"one that should be. Body dates use dd MMM yyyy (a dated source title in "
+              f"Annex C is a false positive here)")
+
+
 def format_warnings(pdf: Path) -> list:
     """Sections of the locked structure missing from the rendered PDF."""
     try:
@@ -269,6 +317,9 @@ def main() -> int:
     repo = Path(args.repo)
     pdf_ok = verify_pdf(repo / args.pdf, repo / args.html, repo)
     missing_sections[:] = format_warnings(repo / args.pdf) if pdf_ok else []
+    # House style: dd MMM yyyy in the body, header rows in <thead>. Advisory,
+    # so these run whatever the structure check found and change no outcome.
+    house_style_notes(repo / args.pdf, repo / args.html)
     for sec in missing_sections:
         print(f"::warning::The rendered PDF is missing a locked section: {sec}")
     spec_ok = verify_spec(repo / args.new_spec, repo / args.prev_spec, args.edition_date)
