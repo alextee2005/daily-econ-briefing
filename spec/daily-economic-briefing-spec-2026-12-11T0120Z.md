@@ -56,7 +56,7 @@ failed run) lives in `docs/RUNBOOK.md`, not here.
   settled; stop re-confirming this specific rule every edition unless a future
   edition is caught getting it wrong again. Edition 82 read "Friday 11
   December 2026," covering Thursday 10 December's session — confirmed correct
-  (`date -d "2026-12-11" +%A` = Friday). **The body's new `dd MMM yyyy` rule
+  (`date -d "2026-12-11" +%A` = Friday). **The body's new `d MMM yyyy` rule
   does NOT apply to this line** — see "Confirmed format (locked)". The date
   line stays long-form; only the dates inside sections 1-6 and the annexes are
   abbreviated.
@@ -865,17 +865,24 @@ single-stock coverage to make room for the sector section.
   render** to converge — sections 1-6 ended cleanly on page 3 and the forced
   pagebreak opened a clean page 4 for the annex, the standard non-spillover
   case.
-- **Dates in the body: `dd MMM yyyy`.** Zero-padded day, three-letter month,
-  four-digit year — `04 Dec 2026`, never `4 December 2026` and never `Dec 4`.
-  A range inside one month states the month once: `03–04 Dec 2026`. A table's
-  Date column may drop the year where every row is in the current year; the
-  `dd MMM` order never changes.
+- **Dates in the body: `d MMM yyyy`.** Day as written with NO leading zero,
+  three-letter month, four-digit year — `9 Dec 2026` and `17 Dec 2026`, never
+  `9 December 2026` and never `Dec 9`. A range inside one month states the
+  month once: `3–4 Dec 2026`. A table's Date column may drop the year where
+  every row is in the current year; the `d MMM` order never changes.
+
+  **A weekday prefix does not exempt a date from this.** Edition 82 produced
+  one long-form date in its body — "Banxico's next decision date is now
+  confirmed for Thursday 17 December 2026" — and it was the only one, which
+  suggests the weekday made it read as the masthead's form rather than as body
+  prose. In the body write `17 Dec 2026`, or `Thu 17 Dec 2026` where the
+  weekday earns its place, exactly as the window line already does.
 
   **The masthead is excluded and keeps its long form.** The `<h1>` and the
   `.meta` line beneath it — edition date, window, research cutoff, edition
   number — continue to read `Thursday 10 December 2026` exactly as the header
   rule above requires. That rule and this one do not conflict: the masthead is
-  the long form, everything in sections 1-6 and the annexes is `dd MMM yyyy`.
+  the long form, everything in sections 1-6 and the annexes is `d MMM yyyy`.
 - **Numbers: decimals, never fractions.** `0.50`, not `½`. `0.875`, not `7/8`.
   A Treasury quote in 32nds is converted before printing — `99-16` becomes
   `99.50` — because the 32nds convention is unreadable to anyone who does not
