@@ -159,7 +159,7 @@ def verify_pdf(pdf: Path, html: Path, repo: Path) -> bool:
     return good
 
 
-# Long-form dates belong to the masthead only; the body uses dd MMM yyyy.
+# Long-form dates belong to the masthead only; the body uses d MMM yyyy.
 LONG_DATE_RE = re.compile(
     r"\b\d{1,2}\s+(January|February|March|April|May|June|July|August|September"
     r"|October|November|December)\s+\d{4}\b")
@@ -203,7 +203,7 @@ def house_style_notes(pdf: Path, html: Path) -> None:
     found = LONG_DATE_RE.findall(text)
     if len(found) > 1:
         print(f"  NOTE  {len(found)} long-form dates in the PDF; the masthead is the only "
-              f"one that should be. Body dates use dd MMM yyyy (a dated source title in "
+              f"one that should be. Body dates use d MMM yyyy (a dated source title in "
               f"Annex C is a false positive here)")
 
 
@@ -317,7 +317,7 @@ def main() -> int:
     repo = Path(args.repo)
     pdf_ok = verify_pdf(repo / args.pdf, repo / args.html, repo)
     missing_sections[:] = format_warnings(repo / args.pdf) if pdf_ok else []
-    # House style: dd MMM yyyy in the body, header rows in <thead>. Advisory,
+    # House style: d MMM yyyy in the body, header rows in <thead>. Advisory,
     # so these run whatever the structure check found and change no outcome.
     house_style_notes(repo / args.pdf, repo / args.html)
     for sec in missing_sections:

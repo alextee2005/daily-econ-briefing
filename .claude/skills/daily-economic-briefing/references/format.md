@@ -86,11 +86,17 @@ Stable across many editions; don't tighten it without evidence of overflow.
 
 ## Dates and numbers in the body
 
-**Dates: `dd MMM yyyy`.** Zero-padded day, three-letter month, four-digit
-year — `04 Dec 2026`, not `4 December 2026` and not `Dec 4`. A date range
-inside one month states the month once: `03–04 Dec 2026`. In a table's Date
-column the year may be dropped where every row is in the current year, but the
-`dd MMM` order never changes.
+**Dates: `d MMM yyyy`.** Day as written with no leading zero, three-letter
+month, four-digit year — `9 Dec 2026` and `17 Dec 2026`, not `9 December 2026`
+and not `Dec 9`. A date range inside one month states the month once:
+`3–4 Dec 2026`. In a table's Date column the year may be dropped where every
+row is in the current year, but the `d MMM` order never changes.
+
+**A weekday prefix does not exempt a date.** The first edition under this rule
+left exactly one long-form date in its body — "confirmed for Thursday 17
+December 2026" — which suggests the weekday made it read as the masthead's
+form. Write `17 Dec 2026`, or `Thu 17 Dec 2026` where the weekday earns its
+place, as the window line already does.
 
 **This applies to the body only.** The document's title block — the `<h1>` and
 the `.meta` line under it carrying the edition date, window, cutoff and edition
