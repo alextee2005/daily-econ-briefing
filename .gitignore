@@ -14,3 +14,8 @@ __pycache__/
 # in the Worker's Cloudflare KV instead. Workflows fetch it to this path at run
 # time; it must never be committed again. See worker/README.md.
 subscribers.json
+
+# Knowledge graph built by /graphify. Regenerated from source by a rebuild, and
+# graph.json / graph.html are ~750 KB each. The sidecars record this container's
+# absolute interpreter and scan-root paths, which mean nothing on another machine.
+graphify-out/
