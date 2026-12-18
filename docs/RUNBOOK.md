@@ -787,9 +787,11 @@ Repository secrets:
 With `WHATSAPP_TOKEN` or `WHATSAPP_PHONE_NUMBER_ID` unset, `deliver-whatsapp.yml`
 exits with a notice and changes nothing — the channel is inert until configured,
 by design. Repository **variables** `WHATSAPP_TEMPLATE_NAME`,
-`WHATSAPP_TEMPLATE_LANG` and `WHATSAPP_API_VERSION` tune it; without a template
-name it can only reach recipients inside WhatsApp's 24-hour window, which for a
-07:17 send is usually nobody. [`WHATSAPP_DELIVERY.md`](WHATSAPP_DELIVERY.md)
+`WHATSAPP_TEMPLATE_LANG`, `WHATSAPP_TEMPLATE_ONLY` and `WHATSAPP_API_VERSION`
+tune it; without a template name it can only reach recipients inside
+WhatsApp's 24-hour window, which for a 07:17 send is usually nobody. Setting
+`WHATSAPP_OWNER_PHONE` alone, with no `WHATSAPP_RECIPIENTS`, delivers to the
+owner only — the simplest configuration, and the one to start with. [`WHATSAPP_DELIVERY.md`](WHATSAPP_DELIVERY.md)
 explains that in full.
 
 Also required: the [Claude GitHub App](https://github.com/apps/claude) installed

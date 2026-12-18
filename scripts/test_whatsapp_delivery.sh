@@ -82,11 +82,11 @@ chmod +x "$WORK/bin/curl"
 PDF="$(python3 scripts/pick_edition.py | sed -n 's/^pdf=//p')"
 [ -f "$PDF" ] || { echo "FAIL  no edition to use as a fixture"; exit 1; }
 
-run_send() {  # run_send <recipients-file> <template-name> <log> <summary>
+run_send() {  # run_send <recipients-file> <template-name> <log> <summary> [template-only]
   PATH="$WORK/bin:$PATH" \
   TOKEN=stub PHONE_ID=0 API_VERSION=vTEST MEDIA_ID=stub-media \
   PDF="$PDF" EDITION_DATE=2026-12-18 WHY="the test's fixture" \
-  TEMPLATE_NAME="$2" TEMPLATE_LANG=en \
+  TEMPLATE_NAME="$2" TEMPLATE_LANG=en TEMPLATE_ONLY="${5:-}" \
   GITHUB_STEP_SUMMARY="$4" \
   bash "$WORK/send.sh" > "$3" 2>&1
   echo $?
@@ -130,7 +130,28 @@ check "...and diagnosed as the window, not as a bad token" $?
 grep -q 'Check WHATSAPP_TOKEN' "$WORK/3.log"
 check "...without also blaming the token" "$([ $? = 1 ] && echo 0 || echo 1)"
 
-# --- 3. nothing leaks ------------------------------------------------------
+# --- 3. template-only, for a number whose window can never open ------------
+# The owner-only configuration: one recipient, delivered straight as a
+# template. The stub refuses free-form for …123, so if the free-form attempt
+# were still being made this would show the 131047 detour.
+printf '447700900123 owner\n' > /tmp/recipients.txt
+rc=$(run_send /tmp/recipients.txt daily_briefing "$WORK/4.log" "$WORK/4.md" true)
+check "template-only delivers to an owner-only list" "$([ "$rc" = 0 ] && echo 0 || echo 1)" "exit $rc"
+grep -q 'outside the 24-hour window' "$WORK/4.log"
+check "...without the pointless free-form attempt first" "$([ $? = 1 ] && echo 0 || echo 1)"
+grep -q '| `…123` | owner | template | sent |' "$WORK/4.md"
+check "...and records it as a template send" $?
+grep -q '1 of 1 delivered' "$WORK/4.md"
+check "...with an accurate count" $?
+
+# Template-only with no template is the one combination that can send nothing
+# at all, so it must stop before uploading rather than fail per recipient.
+rc=$(run_send /tmp/recipients.txt "" "$WORK/5.log" "$WORK/5.md" true)
+check "template-only with no template name is refused up front" "$([ "$rc" = 1 ] && echo 0 || echo 1)" "exit $rc"
+grep -q 'leaves no way to send anything at all' "$WORK/5.log"
+check "...and says why" $?
+
+# --- 4. nothing leaks ------------------------------------------------------
 # Meta's bodies carried 447700900123, 84901234567 and 447700900999 in full,
 # inside wa_id and inside the error text. Nothing of the sort may survive.
 LEAKED="$(grep -rhoE '447700900123|84901234567|447700900999|7700900123|901234567|7700900999' \

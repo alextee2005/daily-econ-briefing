@@ -205,6 +205,7 @@ jobs:
           WHY: ${{ steps.pick.outputs.why }}
           TEMPLATE_NAME: ${{ vars.WHATSAPP_TEMPLATE_NAME }}
           TEMPLATE_LANG: ${{ vars.WHATSAPP_TEMPLATE_LANG || 'en' }}
+          TEMPLATE_ONLY: ${{ vars.WHATSAPP_TEMPLATE_ONLY }}
         run: |
           set -uo pipefail
 
@@ -233,6 +234,24 @@ jobs:
             echo "::warning::No WHATSAPP_TEMPLATE_NAME variable is set, so there is no"
             echo "::warning::fallback for recipients outside the 24-hour window. Expect"
             echo "::warning::failures with code 131047. See docs/WHATSAPP_DELIVERY.md."
+          fi
+
+          # WHATSAPP_TEMPLATE_ONLY skips the free-form attempt entirely.
+          #
+          # It exists for the case where the window can never open at all. On
+          # Meta's free TEST business number the recipient cannot message the
+          # number back, so there is no 24-hour window to be inside, and the
+          # free-form attempt is not an optimisation that sometimes pays off —
+          # it is a request that is certain to be refused, every recipient,
+          # every morning, filling the log with 131047 that means nothing.
+          #
+          # Off by default, because on a real number the free-form path is
+          # genuinely better when it works: a richer message, and a service
+          # message rather than a billable template.
+          if [ "${TEMPLATE_ONLY:-}" = "true" ] && [ -z "${TEMPLATE_NAME:-}" ]; then
+            echo "::error::WHATSAPP_TEMPLATE_ONLY is set but WHATSAPP_TEMPLATE_NAME is"
+            echo "::error::not, which leaves no way to send anything at all."
+            exit 1
           fi
 
           # Reads /tmp/wa.json and prints "ok|<message_id>|<code>|<description>".
@@ -337,9 +356,14 @@ jobs:
             # enough to be a phone number.
             SHOWN="…${NUMBER: -3}"
 
-            HTTP=$(post_json "$(build document "$NUMBER")")
+            if [ "${TEMPLATE_ONLY:-}" = "true" ]; then
+              HTTP=$(post_json "$(build template "$NUMBER")")
+              HOW="template"
+            else
+              HTTP=$(post_json "$(build document "$NUMBER")")
+              HOW="free-form"
+            fi
             IFS='|' read -r OK MSG_ID CODE DESC <<< "$(read_reply)"
-            HOW="free-form"
 
             # 131047 is the documented re-engagement rejection; 131026 is
             # "message undeliverable", which Meta also returns for a closed

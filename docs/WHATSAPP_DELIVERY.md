@@ -4,6 +4,33 @@ Written 18 December 2026. This is the reasoning behind
 `.github/workflows/deliver-whatsapp.yml`, which delivers the same PDF to
 WhatsApp alongside the existing Telegram channel. Telegram is unchanged.
 
+## Owner-only is the recommended way to start
+
+Sending to **your number alone** and forwarding by hand is both simpler and
+cheaper, and the workflow supports it with no code change: set
+`WHATSAPP_OWNER_PHONE` and leave `WHATSAPP_RECIPIENTS` unset.
+
+It also unlocks a much lighter setup. Meta's free **test business number**,
+created automatically when you add the WhatsApp product, can send to up to
+**five verified recipient numbers at no charge and with no payment method on
+file**. For a list of one that is the whole requirement — no business
+verification to wait on, nothing to bill.
+
+The catch is that a test number is one-way: your recipients cannot message it.
+So the 24-hour window can never open, the free-form path is dead, and the
+template is not a fallback but the only route. Set the
+`WHATSAPP_TEMPLATE_ONLY` variable to `true` and the workflow skips the
+free-form attempt rather than making a request that is certain to be refused
+every morning.
+
+A note on **usernames**: WhatsApp has begun rolling usernames out, but the
+Business Platform addresses **phone numbers only**. There is no way to send to
+a username, yours included. E.164 is the only identifier here.
+
+Forwarding works normally — a document received from a business number
+forwards like any other, so manual distribution costs you nothing but the
+taps.
+
 ## The short version
 
 | Question | Answer |
@@ -12,7 +39,7 @@ WhatsApp alongside the existing Telegram channel. Telegram is unchanged.
 | Which route? | Meta's WhatsApp Cloud API, called directly with `curl` |
 | Existing GitHub integration to reuse? | None worth using. All the credible projects are libraries or self-hosted gateways, not Actions |
 | Extra Claude tokens per run? | None. Delivery is `curl` and the standard library; no model is invoked |
-| Extra money per run? | Roughly **US$0.02–0.03 per edition** for five recipients, if the template path is used. Possibly zero — see "cost" |
+| Extra money per run? | **Zero** for owner-only on a test number. Roughly **US$0.02–0.03 per edition** for five recipients on a real number using templates — see "cost" |
 | Biggest risk | Meta Business verification is a one-off hurdle, and a hand-made access token expires in 24 hours |
 
 ## Why WhatsApp is not simply "Telegram with a different token"
@@ -187,9 +214,18 @@ move it to the Worker and reuse `subscribers.py`'s shape.
    | `WHATSAPP_OWNER_PHONE` | Your number, E.164 (`+447700900123`). Sent first; its failure stops the run |
    | `WHATSAPP_RECIPIENTS` | The others, comma- or newline-separated. May be empty |
 
-   Optional repository **variables** (not secrets): `WHATSAPP_TEMPLATE_NAME`,
-   `WHATSAPP_TEMPLATE_LANG` (default `en`), `WHATSAPP_API_VERSION` (default
-   `v23.0`).
+   For owner-only, set `WHATSAPP_OWNER_PHONE` and leave `WHATSAPP_RECIPIENTS`
+   unset. With neither set the workflow stops with a clear error rather than
+   delivering to nobody quietly.
+
+   Optional repository **variables** (not secrets):
+
+   | Variable | Effect |
+   |---|---|
+   | `WHATSAPP_TEMPLATE_NAME` | The approved template. Without it, only recipients inside the 24-hour window are reachable |
+   | `WHATSAPP_TEMPLATE_LANG` | Template language, default `en` |
+   | `WHATSAPP_TEMPLATE_ONLY` | `true` skips the free-form attempt. Set this on a test number, where the window can never open |
+   | `WHATSAPP_API_VERSION` | Graph API version, default `v23.0` |
 
 5. **Each recipient messages the bot once.** WhatsApp requires opt-in, and the
    number must have messaged your business number at least once before you can
@@ -228,6 +264,12 @@ Flagging these rather than presenting them as settled:
   synchronous call said. A message counted as "sent" here could still fail
   afterwards; catching that would mean subscribing to status webhooks in the
   Worker, which is not built.
+- **Test number longevity.** Meta's own get-started guide documents the free
+  test number and its five-recipient allowance, but says nothing about how long
+  a test number survives or whether it is guaranteed. Third-party guidance that
+  it cannot receive messages is consistent but secondary. If the test number is
+  ever withdrawn, the move to a real number is a token and a phone number id,
+  not a rewrite.
 - **No live test.** `scripts/test_whatsapp_delivery.sh` verifies the loop, the
   template fallback, the owner abort, the diagnostics and that no whole phone
   number reaches a log — all against a stand-in for Meta that returns the
