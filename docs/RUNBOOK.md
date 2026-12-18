@@ -791,7 +791,9 @@ by design. Repository **variables** `WHATSAPP_TEMPLATE_NAME`,
 tune it; without a template name it can only reach recipients inside
 WhatsApp's 24-hour window, which for a 07:17 send is usually nobody. Setting
 `WHATSAPP_OWNER_PHONE` alone, with no `WHATSAPP_RECIPIENTS`, delivers to the
-owner only — the simplest configuration, and the one to start with. [`WHATSAPP_DELIVERY.md`](WHATSAPP_DELIVERY.md)
+owner only — the simplest configuration, and the one to start with.
+[`WHATSAPP_SETUP.md`](WHATSAPP_SETUP.md) walks through the whole setup
+click by click. [`WHATSAPP_DELIVERY.md`](WHATSAPP_DELIVERY.md)
 explains that in full.
 
 Also required: the [Claude GitHub App](https://github.com/apps/claude) installed
