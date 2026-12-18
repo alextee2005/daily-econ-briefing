@@ -371,6 +371,41 @@ jobs:
                   '{ref:"main", inputs:{file:$f}}')"
           echo "Dispatched delivery for ${{ steps.gate.outputs.pdf_path }}"
 
+      - name: Deliver to WhatsApp
+        # The second channel, dispatched separately and AFTER Telegram, with
+        # the same conditions for the same reasons.
+        #
+        # Never fatal, which is the whole point of the ordering. By the time
+        # this step runs the edition is built, verified, pushed and handed to
+        # Telegram; a briefing that reached its subscribers has succeeded, and
+        # a WhatsApp problem must not turn that run red or imply the report
+        # failed. So this swallows its own failure and leaves a warning.
+        #
+        # deliver-whatsapp.yml decides for itself whether it is configured: with
+        # no WHATSAPP_TOKEN it exits cleanly with a notice, so this dispatch is
+        # harmless before the secrets exist.
+        if: steps.gate.outputs.should_run == 'true' && !inputs.dry_run && steps.verify.outputs.code != '1' && steps.push.outputs.published == 'yes'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          # Same reason as the step above: a GITHUB_TOKEN push fires no push
+          # trigger, so the workflow is invoked through its dispatch input.
+          if curl -sS --fail-with-body -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/deliver-whatsapp.yml/dispatches" \
+            -d "$(jq -nc --arg f '${{ steps.gate.outputs.pdf_path }}' \
+                  '{ref:"main", inputs:{file:$f}}')"
+          then
+            echo "Dispatched WhatsApp delivery for ${{ steps.gate.outputs.pdf_path }}"
+          else
+            echo "::warning::Could not dispatch WhatsApp delivery. The edition was"
+            echo "::warning::published and sent to Telegram; re-run"
+            echo "::warning::'Deliver briefing to WhatsApp' by hand to send it there too."
+          fi
+
       - name: Report a rejected spec update
         # Not on a skip: this says the briefing "shipped", which is true of the
         # run that published it, not of one whose copy was discarded.

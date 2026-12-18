@@ -1,0 +1,440 @@
+name: Deliver briefing to WhatsApp
+
+# A SECOND delivery channel, running beside deliver.yml rather than replacing
+# it. Neither waits for the other, and they hold separate concurrency groups so
+# one cannot queue behind the other.
+#
+# HOW IT IS ACTUALLY STARTED
+# The `push` trigger below is for a human pushing an edition by hand. The
+# morning run does NOT arrive that way: briefing.yml pushes with GITHUB_TOKEN,
+# and a GITHUB_TOKEN push fires no `push` trigger in any other workflow. So
+# briefing.yml dispatches this workflow explicitly, in its own step after the
+# Telegram one, exactly as it already does for deliver.yml. Relying on the push
+# trigger alone would mean this never ran at 07:17 and only ever worked when
+# tested by hand — which is the failure this comment exists to prevent.
+#
+# The report itself is untouched: briefing.yml still builds, verifies and
+# commits the PDF exactly as before, and this workflow only picks up the file
+# that lands in editions/. No model is invoked here — every step below is curl
+# and the standard library — so the Claude token cost per run is unchanged.
+# The only new per-run cost is Meta's per-message fee; see
+# docs/WHATSAPP_DELIVERY.md for the arithmetic.
+#
+# WHY IT SKIPS RATHER THAN FAILS WHEN UNCONFIGURED
+# Telegram is the channel that works today. A new, optional channel that turns
+# the morning red before its secrets exist would make the briefing look broken
+# when it had in fact been delivered. So a missing token is a notice and a
+# clean exit, deliberately this way round — the same reasoning deliver.yml
+# applies to STRIPE_PAY_URL, where no pay link means no enforcement.
+#
+# ON RECIPIENT PRIVACY
+# WhatsApp is keyed on phone numbers. This repository is public and so is every
+# log and summary below, so no whole number is ever printed: the list module
+# masks to the last three digits and scrubs Meta's error bodies, which echo the
+# recipient's wa_id. See scripts/whatsapp_recipients.py.
+
+on:
+  push:
+    # main only, for the reason written at length in deliver.yml: without this
+    # restriction a push to any branch carrying main's edition commits matches
+    # the path filter and delivers.
+    branches:
+      - main
+    paths:
+      - 'editions/**.pdf'
+  # How the morning run arrives: briefing.yml POSTs to this, naming the file.
+  workflow_dispatch:
+    inputs:
+      file:
+        description: 'Path to a specific PDF to send (leave blank for the newest)'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Resolve the list and check the file, but send nothing'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: whatsapp-delivery
+  cancel-in-progress: false
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Is WhatsApp delivery configured?
+        id: config
+        env:
+          TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
+          PHONE_ID: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TOKEN:-}" ] || [ -z "${PHONE_ID:-}" ]; then
+            echo "::notice::WhatsApp delivery is not configured yet "\
+                 "(WHATSAPP_TOKEN / WHATSAPP_PHONE_NUMBER_ID). Skipping; "\
+                 "Telegram delivery is unaffected."
+            echo "ready=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Select the PDF to send
+        if: steps.config.outputs.ready == 'yes'
+        id: pick
+        env:
+          MANUAL: ${{ github.event.inputs.file }}
+        run: |
+          set -euo pipefail
+
+          CHANGED="$(git diff --name-only --diff-filter=AM HEAD~1 HEAD \
+            -- 'editions/*.pdf' 2>/dev/null | tail -n 1 || true)"
+
+          # Same picker as the Telegram path, deliberately. Two channels that
+          # choose the edition by different rules will eventually disagree
+          # about which day it is, and the one nobody is watching will be the
+          # one that is wrong. See scripts/pick_edition.py for why a byte sort
+          # is not good enough.
+          python3 scripts/pick_edition.py \
+            --manual "${MANUAL:-}" --changed "$CHANGED" | tee /tmp/pick.env
+          cat /tmp/pick.env >> "$GITHUB_OUTPUT"
+
+          PDF="$(sed -n 's/^pdf=//p' /tmp/pick.env)"
+          SIZE_MB=$(( $(stat -c%s "$PDF") / 1048576 ))
+          # The Cloud API's document ceiling is 100MB, twice Telegram's 50MB.
+          # Checked anyway: a PDF that fails the upload after the Telegram send
+          # has already gone out is a silent one-channel delivery.
+          if [ "$SIZE_MB" -ge 100 ]; then
+            echo "::error::$PDF is ${SIZE_MB}MB; the Cloud API document limit is 100MB."
+            exit 1
+          fi
+          echo "Selected: $PDF (${SIZE_MB}MB)"
+
+      - name: Resolve the recipient list
+        if: steps.config.outputs.ready == 'yes'
+        id: list
+        env:
+          WHATSAPP_OWNER_PHONE: ${{ secrets.WHATSAPP_OWNER_PHONE }}
+          WHATSAPP_RECIPIENTS: ${{ secrets.WHATSAPP_RECIPIENTS }}
+        run: |
+          set -euo pipefail
+
+          # Fatal, unlike the Telegram path's list fetch. There the list is a
+          # remote store that can be unreachable while a known-good owner id
+          # still works, so degrading to owner-only is better than nothing.
+          # Here the list IS the configuration: if it does not parse, the
+          # intended recipients are unknown, and guessing at a subset of
+          # somebody's phone numbers is not a safe degradation.
+          python3 scripts/whatsapp_recipients.py list --with-role > /tmp/recipients.txt
+          echo "count=$(wc -l < /tmp/recipients.txt)" >> "$GITHUB_OUTPUT"
+          echo "$(wc -l < /tmp/recipients.txt) recipient(s) resolved."
+
+      - name: Upload the PDF once
+        if: steps.config.outputs.ready == 'yes' && github.event.inputs.dry_run != 'true'
+        id: upload
+        env:
+          TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
+          PHONE_ID: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID }}
+          API_VERSION: ${{ vars.WHATSAPP_API_VERSION || 'v23.0' }}
+          PDF: ${{ steps.pick.outputs.pdf }}
+        run: |
+          set -euo pipefail
+
+          # One upload, reused by every send, exactly as the Telegram path
+          # reuses a file_id. A media id is scoped to this phone number id and
+          # Meta keeps the asset for 30 days, which is far longer than this run.
+          HTTP=$(curl -sS --retry 3 --retry-delay 5 --retry-all-errors \
+            -o /tmp/upload.json -w '%{http_code}' \
+            -H "Authorization: Bearer ${TOKEN}" \
+            -F "messaging_product=whatsapp" \
+            -F "type=application/pdf" \
+            -F "file=@${PDF};type=application/pdf" \
+            "https://graph.facebook.com/${API_VERSION}/${PHONE_ID}/media")
+
+          # Never echo the body: an error from Meta quotes the request, and a
+          # token or a number can ride out in it.
+          MEDIA_ID=$(python3 - <<'PY'
+          import json, sys
+          sys.path.insert(0, 'scripts')
+          from whatsapp_recipients import scrub
+          try:
+              d = json.load(open('/tmp/upload.json'))
+          except Exception as exc:
+              print(f"::error::Meta's upload reply was not readable JSON: {exc}", file=sys.stderr)
+              raise SystemExit(0)
+          if d.get('id'):
+              print(d['id'])
+          else:
+              err = (d.get('error') or {})
+              print("::error::Upload failed - code {}: {}".format(
+                  err.get('code', '?'), scrub(str(err.get('message', 'no message')))),
+                  file=sys.stderr)
+          PY
+          )
+
+          if [ "$HTTP" != "200" ] || [ -z "$MEDIA_ID" ]; then
+            echo "::error::Could not upload the PDF (HTTP ${HTTP}). Nothing was sent."
+            exit 1
+          fi
+          # A media id is not a secret in the way the token is, but it is an
+          # authenticated handle to the asset, so it is masked out of the log.
+          echo "::add-mask::$MEDIA_ID"
+          echo "media_id=$MEDIA_ID" >> "$GITHUB_OUTPUT"
+          echo "Uploaded, media id issued."
+
+      - name: Send to every recipient
+        if: steps.config.outputs.ready == 'yes' && github.event.inputs.dry_run != 'true'
+        env:
+          TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
+          PHONE_ID: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID }}
+          API_VERSION: ${{ vars.WHATSAPP_API_VERSION || 'v23.0' }}
+          MEDIA_ID: ${{ steps.upload.outputs.media_id }}
+          PDF: ${{ steps.pick.outputs.pdf }}
+          EDITION_DATE: ${{ steps.pick.outputs.edition_date }}
+          WHY: ${{ steps.pick.outputs.why }}
+          TEMPLATE_NAME: ${{ vars.WHATSAPP_TEMPLATE_NAME }}
+          TEMPLATE_LANG: ${{ vars.WHATSAPP_TEMPLATE_LANG || 'en' }}
+        run: |
+          set -uo pipefail
+
+          CAPTION="Daily Economic Briefing — ${EDITION_DATE}"
+          FILENAME="$(basename "$PDF")"
+
+          # THE 24-HOUR WINDOW, WHICH IS THE WHOLE DIFFICULTY HERE
+          # Telegram lets a bot message anyone who has ever started it.
+          # WhatsApp does not: a free-form message — which is what a document
+          # with a caption is — may only be sent inside 24 hours of the
+          # recipient's last message to this number. Outside that window Meta
+          # rejects it (131047, "re-engagement message") and the only way
+          # through is a template approved in advance.
+          #
+          # A briefing that goes out at 07:17 GMT+7 to people who are asleep
+          # will usually be outside the window, so the free-form attempt is
+          # expected to fail most mornings. It is tried first anyway because
+          # when it does succeed it is the better message — richer caption, and
+          # a service message rather than a billable utility template.
+          #
+          # The template fallback is what makes delivery reliable. Without
+          # WHATSAPP_TEMPLATE_NAME there is no fallback, and this workflow
+          # degrades to "delivers when the window happens to be open", which is
+          # said out loud below rather than left to be discovered.
+          if [ -z "${TEMPLATE_NAME:-}" ]; then
+            echo "::warning::No WHATSAPP_TEMPLATE_NAME variable is set, so there is no"
+            echo "::warning::fallback for recipients outside the 24-hour window. Expect"
+            echo "::warning::failures with code 131047. See docs/WHATSAPP_DELIVERY.md."
+          fi
+
+          # Reads /tmp/wa.json and prints "ok|<message_id>|<code>|<description>".
+          # Only those four fields ever leave the response: the body also
+          # carries contacts[].wa_id, which is the recipient's phone number in
+          # full, and these logs are public.
+          read_reply() {
+            python3 - <<'PY'
+          import json, sys
+          sys.path.insert(0, 'scripts')
+          from whatsapp_recipients import scrub
+          try:
+              d = json.load(open('/tmp/wa.json'))
+          except Exception as exc:
+              print(f"no||?|unparseable response: {exc}")
+          else:
+              msgs = d.get('messages') or []
+              err = d.get('error') or {}
+              detail = err.get('error_data', {}).get('details') or err.get('message') or 'none'
+              print("{}|{}|{}|{}".format(
+                  'yes' if msgs else 'no',
+                  (msgs[0].get('id') if msgs else '') or '',
+                  err.get('code', ''),
+                  scrub(str(detail)).replace('|', '/')[:180],
+              ))
+          PY
+          }
+
+          # One POST. Never aborts the loop: a curl that dies at the network
+          # level would otherwise kill the run mid-list under `set -e`, losing
+          # both the remaining recipients and the record of who did receive it.
+          post_json() {
+            local payload="$1" http rc
+            set +e
+            http=$(curl -sS --retry 3 --retry-delay 5 --retry-all-errors \
+              -o /tmp/wa.json -w '%{http_code}' \
+              -H "Authorization: Bearer ${TOKEN}" \
+              -H 'Content-Type: application/json' \
+              -d "$payload" \
+              "https://graph.facebook.com/${API_VERSION}/${PHONE_ID}/messages")
+            rc=$?
+            set -e
+            if [ "$rc" != "0" ]; then
+              echo '{"error":{"code":"000","message":"curl failed to reach Meta"}}' > /tmp/wa.json
+              http="000"
+            fi
+            printf '%s' "$http"
+          }
+
+          # Payloads are built by python, never by string interpolation in the
+          # shell: the edition date and the filename reach this step from a
+          # commit, and a quote in either would otherwise produce malformed
+          # JSON or, worse, a different request than the one intended.
+          build() {
+            KIND="$1" TO="$2" python3 - <<'PY'
+          import json, os
+          kind, to = os.environ['KIND'], os.environ['TO']
+          media_id = os.environ['MEDIA_ID']
+          filename = os.environ['FILENAME']
+          caption = os.environ['CAPTION']
+          msg = {"messaging_product": "whatsapp", "recipient_type": "individual", "to": to}
+          if kind == 'document':
+              msg |= {
+                  "type": "document",
+                  "document": {"id": media_id, "filename": filename, "caption": caption},
+              }
+          else:
+              # The template must be created with a DOCUMENT header and a body
+              # carrying exactly one variable, which receives the edition date.
+              # docs/WHATSAPP_DELIVERY.md gives the definition to submit.
+              msg |= {
+                  "type": "template",
+                  "template": {
+                      "name": os.environ['TEMPLATE_NAME'],
+                      "language": {"code": os.environ['TEMPLATE_LANG']},
+                      "components": [
+                          {"type": "header", "parameters": [
+                              {"type": "document",
+                               "document": {"id": media_id, "filename": filename}}]},
+                          {"type": "body", "parameters": [
+                              {"type": "text", "text": os.environ['EDITION_DATE']}]},
+                      ],
+                  },
+              }
+          print(json.dumps(msg))
+          PY
+          }
+
+          export MEDIA_ID FILENAME CAPTION TEMPLATE_NAME TEMPLATE_LANG EDITION_DATE
+
+          SENT=0
+          TOTAL=0
+          FAILED=()
+          ROWS=""
+          STARTED=$(date +%s)
+
+          while read -r NUMBER ROLE; do
+            [ -n "$NUMBER" ] || continue
+            TOTAL=$((TOTAL + 1))
+            # Masked in the log and in the table. The last three digits are
+            # enough to tell two rows apart when one delivery fails and not
+            # enough to be a phone number.
+            SHOWN="…${NUMBER: -3}"
+
+            HTTP=$(post_json "$(build document "$NUMBER")")
+            IFS='|' read -r OK MSG_ID CODE DESC <<< "$(read_reply)"
+            HOW="free-form"
+
+            # 131047 is the documented re-engagement rejection; 131026 is
+            # "message undeliverable", which Meta also returns for a closed
+            # window on some numbers. Both are retried as a template when one
+            # is configured — anything else is a real failure and is not
+            # retried, because a second identical send would only bill twice.
+            if [ "$OK" != "yes" ] && [ -n "${TEMPLATE_NAME:-}" ] \
+               && { [ "$CODE" = "131047" ] || [ "$CODE" = "131026" ]; }; then
+              echo "  ${SHOWN}: outside the 24-hour window (${CODE}), using the template."
+              HTTP=$(post_json "$(build template "$NUMBER")")
+              IFS='|' read -r OK MSG_ID CODE DESC <<< "$(read_reply)"
+              HOW="template"
+            fi
+
+            if [ "$HTTP" = "200" ] && [ "$OK" = "yes" ]; then
+              SENT=$((SENT + 1))
+              echo "  sent to ${SHOWN} (${HOW})"
+              ROWS="${ROWS}| \`${SHOWN}\` | ${ROLE} | ${HOW} | sent |"$'\n'
+            else
+              ROWS="${ROWS}| \`${SHOWN}\` | ${ROLE} | ${HOW} | **failed** — HTTP ${HTTP}, code ${CODE:-?}: ${DESC} |"$'\n'
+              FAILED+=("${SHOWN} (${CODE:-?})")
+              echo "::warning::Delivery to ${SHOWN} failed — HTTP ${HTTP}, code ${CODE:-?}: ${DESC}"
+              # The owner is first in the list. Their failure means the token,
+              # the phone number id or the account itself is wrong, not that
+              # one recipient has gone stale, so stop rather than work through
+              # the list producing the same error for everybody.
+              if [ "$ROLE" = "owner" ]; then
+                # Name the actual cause. A shut window and a bad token both
+                # stop the run here, and sending someone to re-check a token
+                # that was never the problem costs a morning.
+                if [ "$CODE" = "131047" ] || [ "$CODE" = "131026" ]; then
+                  echo "::error::The owner is outside the 24-hour window and no template"
+                  echo "::error::carried the message. Either message the business number"
+                  echo "::error::from this phone, or set the WHATSAPP_TEMPLATE_NAME"
+                  echo "::error::variable to an approved template with a document header."
+                else
+                  echo "::error::The owner's delivery failed. Check WHATSAPP_TOKEN (a"
+                  echo "::error::temporary token expires in 24 hours; a system user token"
+                  echo "::error::does not), the phone number id, and that this number has"
+                  echo "::error::messaged the business number at least once."
+                fi
+                exit 1
+              fi
+            fi
+
+            sleep 1
+          done < /tmp/recipients.txt
+
+          ELAPSED=$(( $(date +%s) - STARTED ))
+
+          {
+            echo "## WhatsApp delivery"
+            echo
+            echo "\`${PDF}\` ($(( $(stat -c%s "$PDF") / 1024 )) KB) — "\
+                 "**${SENT} of ${TOTAL} delivered** in ${ELAPSED}s."
+            echo
+            echo "Edition **${EDITION_DATE}**, chosen because it was ${WHY}."
+            echo
+            echo "| number | role | path | result |"
+            echo "|---|---|---|---|"
+            printf '%s' "$ROWS"
+            echo
+            echo "One upload, reused for every send."
+            if [ -z "${TEMPLATE_NAME:-}" ]; then
+              echo
+              echo "_No template configured: recipients outside the 24-hour window"
+              echo "cannot be reached. See \`docs/WHATSAPP_DELIVERY.md\`._"
+            fi
+            if [ "${#FAILED[@]}" -gt 0 ]; then
+              echo
+              echo "Code **131047** or **131026** means the 24-hour window was shut and no"
+              echo "template carried the message. Code **132xxx** is a template problem"
+              echo "(not approved, wrong language, wrong variable count). Code **470** or"
+              echo "**131031** means the account is restricted."
+            fi
+            echo
+            echo "_Telegram delivery is a separate workflow and is unaffected by this result._"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "${#FAILED[@]}" -gt 0 ]; then
+            echo "Delivered to ${SENT}/${TOTAL}; ${#FAILED[@]} failed."
+          else
+            echo "Delivered ${PDF} to all ${SENT} recipient(s)."
+          fi
+
+      - name: Dry run summary
+        if: steps.config.outputs.ready == 'yes' && github.event.inputs.dry_run == 'true'
+        env:
+          PDF: ${{ steps.pick.outputs.pdf }}
+          EDITION_DATE: ${{ steps.pick.outputs.edition_date }}
+          COUNT: ${{ steps.list.outputs.count }}
+        run: |
+          {
+            echo "## WhatsApp delivery — dry run"
+            echo
+            echo "Would send \`${PDF}\` (edition **${EDITION_DATE}**) to **${COUNT}** recipient(s)."
+            echo "Nothing was uploaded and nothing was sent."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -29,7 +29,8 @@ for suite in \
   scripts/test_subscribers.py \
   scripts/test_pick_edition.py \
   scripts/test_recall_message.py \
-  scripts/test_entitlement.py
+  scripts/test_entitlement.py \
+  scripts/test_whatsapp_recipients.py
 do
   echo "=== $suite"
   python3 "$suite"
@@ -38,5 +39,11 @@ done
 # The Worker answers subscribers in real time and carries its own copy of the
 # wording and the command menus; the Python suite compares the two so they
 # cannot drift. This runs the Worker's own behaviour.
+# The WhatsApp delivery loop lives in workflow shell rather than in a module,
+# so its suite extracts that step from the YAML and runs it against a stand-in
+# for Meta. See the file's header for why it is not a Python test.
+echo "=== scripts/test_whatsapp_delivery.sh"
+bash scripts/test_whatsapp_delivery.sh
+
 echo "=== worker/test.mjs"
 node worker/test.mjs
