@@ -166,7 +166,7 @@ Added:
 | `.github/workflows/deliver-whatsapp.yml` | The delivery itself, in its own concurrency group. Picks the edition with the same `pick_edition.py`, uploads the PDF once, reuses the media id for every recipient |
 | `scripts/whatsapp_recipients.py` | Parses and validates the recipient list from a secret; masks numbers for the public log |
 | `scripts/test_whatsapp_recipients.py` | Its tests |
-| `scripts/test_whatsapp_delivery.sh` | Extracts the send step from the workflow and runs it against a stand-in for Meta, so the template fallback is tested without waiting for a real shut window. Both suites are registered in `scripts/test_all.sh` |
+| `scripts/test_whatsapp_delivery.sh` | Extracts the send step from the workflow and runs it against a stand-in for Meta, so the template fallback is tested without waiting for a real shut window. Both are in `scripts/test_all.sh`'s `--channels` group, which runs every morning but cannot withhold the briefing |
 | A `Deliver to WhatsApp` step in `briefing.yml` | Dispatches the above, after the Telegram step. A `GITHUB_TOKEN` push fires no `push` trigger in another workflow, so the channel has to be invoked explicitly — the same reason `deliver.yml` is dispatched rather than triggered. The step is `continue-on-error`: once the briefing has reached Telegram the run has succeeded, and a WhatsApp fault must not make it look otherwise |
 
 Two deliberate differences from the Telegram workflow:
