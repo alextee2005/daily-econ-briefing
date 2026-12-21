@@ -4,3 +4,9 @@ matplotlib==3.10.7
 pandas-market-calendars==5.4.0
 # Reads the rendered PDF back to check the locked structure.
 pypdf==6.19.0
+# scripts/test_whatsapp_delivery.sh reads the delivery step out of the workflow
+# YAML rather than keeping a copy of it. That suite runs inside the briefing's
+# own self-test gate, so this is a pipeline dependency, not a developer
+# convenience: without it the gate fails and NO edition is produced. It was
+# missing from 18 to 21 December 2026 for exactly that reason.
+PyYAML==6.0.3
