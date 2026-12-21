@@ -37,6 +37,16 @@ check() {  # check <label> <condition-exit-code> [detail]
   else failures=$((failures + 1)); printf 'FAIL  %s%s\n' "$1" "${3:+ — $3}"; fi
 }
 
+# Named, rather than left to surface as a bare traceback. When PyYAML was
+# missing from requirements.txt this suite failed inside the briefing's gate
+# with "No module named 'yaml'" and four words of context, and no edition was
+# produced for three days. The dependency is the first thing to check.
+if ! python3 -c 'import yaml' 2>/dev/null; then
+  echo "FAIL  PyYAML is not installed, so the workflow cannot be read."
+  echo "      It is a pipeline dependency: pip install -r requirements.txt"
+  exit 1
+fi
+
 python3 - "$WORK" <<'PY'
 import sys, yaml
 work = sys.argv[1]

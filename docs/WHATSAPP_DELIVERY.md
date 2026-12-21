@@ -194,6 +194,10 @@ move it to the Worker and reuse `subscribers.py`'s shape.
 
 ## Setting it up — what only you can do
 
+Click-by-click instructions, for someone who has not used Meta's developer
+tools before, are in [`WHATSAPP_SETUP.md`](WHATSAPP_SETUP.md). What follows is
+the summary.
+
 1. **Meta Business** — create or use a Business account at
    `business.facebook.com` and complete business verification. This is the
    slow step; allow days, not minutes.
