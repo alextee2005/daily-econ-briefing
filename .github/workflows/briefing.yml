@@ -103,7 +103,31 @@ jobs:
         # Worker's own suite as its last command, which made it easy to run the
         # Python ones locally, see them pass, and break the morning briefing on
         # a suite that had never been run.
-        run: bash scripts/test_all.sh
+        #
+        # --core is the group that must hold before spending a Claude run: the
+        # schedule, the output validation, the failure reporting, who receives
+        # the briefing, and the Worker that answers them. Which suites those
+        # are is decided in test_all.sh, not here — naming them in this file
+        # would recreate the two-list drift described above.
+        run: bash scripts/test_all.sh --core
+
+      - name: Self-test the WhatsApp delivery channel
+        # Deliberately NOT part of the gate above, and deliberately not fatal.
+        #
+        # On 18 December 2026 a WhatsApp test failed on the runner because it
+        # needed PyYAML and requirements.txt did not list it. Every later step
+        # here is conditional on the self-test passing, so generation,
+        # verification, the commit and BOTH deliveries were skipped, and no
+        # edition was produced for three days. A fault in a delivery channel
+        # that was not even configured yet stopped the product.
+        #
+        # The report does not depend on this code. It is built, verified,
+        # committed and sent to Telegram whatever these suites say, so a
+        # failure here is worth seeing in the run and not worth withholding a
+        # briefing over. It still runs every morning, which is the point: a
+        # broken WhatsApp path should be visible before someone relies on it.
+        continue-on-error: true
+        run: bash scripts/test_all.sh --channels
 
       - name: Decide whether to run
         id: gate

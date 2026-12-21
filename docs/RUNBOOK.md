@@ -832,15 +832,27 @@ default branch before it can be exercised at all. Edits to `gate.py`,
 `verify_edition.py` or the vendored skill are not affected — only the workflow
 file itself is compared.
 
-Locally, three suites — the workflow runs all three before spending anything:
+Locally, one command runs everything:
 
 ```bash
-python3 scripts/test_gate.py        # schedule: DST, holidays, gaps, cron delay
-python3 scripts/test_verify.py      # spec validation, incl. the edition log
-python3 scripts/test_run_report.py  # stage detection on real failure shapes
-python3 scripts/test_subscribers.py # who receives it, and who must not
-node    worker/test.mjs             # the instant replies and the queue
+bash scripts/test_all.sh
 ```
+
+The list lives in that file and nowhere else, so a local run and a CI run
+cannot drift apart. It holds two groups, and `briefing.yml` treats them
+differently:
+
+| Group | What is in it | In the briefing run |
+|---|---|---|
+| `--core` | the schedule, output validation, failure reporting, who receives the briefing, the Worker | **Gates everything.** A failure here stops the run before a Claude run is spent |
+| `--channels` | the WhatsApp recipient list and delivery loop | Runs every morning in its own `continue-on-error` step. A failure is visible and does **not** withhold the briefing |
+
+The split exists because on 18 December 2026 a WhatsApp test failed on the
+runner — it needed PyYAML, which `requirements.txt` did not list — and because
+every later step is conditional on the self-test, no edition was produced for
+three days. The report does not depend on the WhatsApp code, so it should not
+be stopped by it. A suite in neither group is reported as unlisted rather than
+silently never running.
 
 ## Cost
 
