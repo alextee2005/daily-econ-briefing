@@ -33,6 +33,12 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+# Deliberately the verifier's own parser rather than a second copy: the gate
+# captures a baseline that the verifier compares against, so the two must agree
+# on what counts as a log entry or the baseline means nothing.
+from verify_edition import highest_edition  # noqa: E402
+
 ET = ZoneInfo("America/New_York")
 REPO = Path(__file__).resolve().parent.parent
 
@@ -188,6 +194,18 @@ def decide(now_utc: datetime, repo: Path, force: bool, edition_date: date | None
         # forward already is. Verification only sees the size afterwards,
         # which is too late to act on it.
         "spec_bytes": str(spec.stat().st_size),
+        # The baseline for "did this run log a new edition?", read here because
+        # here is the only point at which the previous spec is certainly still
+        # the previous spec. Verification used to re-read the file afterwards,
+        # which on 2026-12-23 had been overwritten with the new spec's content:
+        # the check then compared the new spec against itself, could not see a
+        # higher number, and discarded a spec that was correct. Blank when the
+        # spec carries no numbered log entries; verification falls back to
+        # reading the file in that case.
+        "spec_max_edition": (
+            "" if (max_ed := highest_edition(spec.read_text(encoding="utf-8"))) is None
+            else str(max_ed)
+        ),
         "next_spec_path": str(next_spec.relative_to(repo)),
         "pdf_path": f"editions/Daily_Economic_Briefing_{ed_date}.pdf",
     }

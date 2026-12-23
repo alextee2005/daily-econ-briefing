@@ -24,6 +24,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 
+# Distinguishes "no baseline was supplied" from "the baseline is None", which
+# is what a spec with no numbered log entries legitimately reads as.
+_UNSET = object()
+
 # Still four, and still exact. Sections 1-6 may now spill onto page 4 with the
 # annex following below them, but that moves the boundary inside the document
 # rather than adding a page: a 5-page PDF means the forced break before Annex A
@@ -225,14 +229,34 @@ def format_warnings(pdf: Path) -> list:
     return missing
 
 
-def verify_spec(new: Path, prev: Path, edition_date: str) -> bool:
+def verify_spec(new: Path, prev: Path, edition_date: str,
+                prev_max: int | None | object = _UNSET,
+                prev_bytes: int | None = None) -> bool:
     print(f"\nSpec — {new}")
     if not check("file exists", new.is_file()):
         return False
 
     text = new.read_text(encoding="utf-8")
     size = len(text.encode("utf-8"))
-    prev_size = len(prev.read_text(encoding="utf-8").encode("utf-8")) if prev.is_file() else 0
+    prev_text = prev.read_text(encoding="utf-8") if prev.is_file() else ""
+    prev_size = len(prev_text.encode("utf-8"))
+
+    # The previous spec is read-only input, so if what is on disk no longer
+    # matches what the gate measured, something in this run wrote over it and
+    # every "vs previous" number below is measured against the wrong file.
+    # On 2026-12-23 that happened and the output read "highest edition 90 ->
+    # 90", which looks like Claude forgot to log the edition rather than like
+    # the baseline having been replaced by a copy of the new spec. Say which it
+    # is. Advisory only: the gate's own figures are used for the verdict, so a
+    # clobbered file no longer changes the outcome — it just gets reported.
+    if prev_bytes is not None and prev_size != prev_bytes:
+        state = "is gone from disk" if not prev.is_file() else f"is {prev_size:,} bytes on disk"
+        print(f"  NOTE  {prev.name} {state} but the gate read {prev_bytes:,} — "
+              f"this run changed the previous spec. Comparisons below use the "
+              f"gate's figures.")
+        print(f"::warning::The previous spec {prev.name} was modified or removed "
+              f"during this run. It is read-only input; see the restore step.")
+        prev_size = prev_bytes
 
     # Only a floor. A spec that is too small is half-written; one that is large
     # is merely expensive, and rejecting it loses the edition it just logged.
@@ -265,30 +289,44 @@ def verify_spec(new: Path, prev: Path, edition_date: str) -> bool:
     # depends on, so it is the one piece that is not Claude's to drop.
     good &= check("edition log present", re.search(r"^##\s+Edition log", text, re.M) is not None)
 
-    logged, detail = edition_was_logged(text, prev.read_text(encoding="utf-8") if prev.is_file() else "",
-                                        edition_date)
+    logged, detail = edition_was_logged(text, prev_text, edition_date, prev_max)
     good &= check("new edition recorded in the log", logged, detail)
 
     return good
 
 
-def edition_was_logged(new_text: str, prev_text: str, edition_date: str) -> tuple[bool, str]:
+def highest_edition(text: str) -> int | None:
+    """The highest edition number recorded in a spec's edition log.
+
+    Only bold headings that *begin* with "Edition", so prose references such as
+    "**Open threads for edition 22:**" — which name an edition before it exists
+    — are not mistaken for entries.
+
+    gate.py imports this. The baseline captured before the run and the
+    comparison made after it are then the same measurement by construction: if
+    the two ever used different parsers the baseline would be meaningless, and
+    the coupling is what rules that out.
+    """
+    log = text.split("## Edition log", 1)[-1]
+    nums = [int(n) for n in re.findall(r"\*\*Editions?\s+(\d{1,4})", log)]
+    return max(nums) if nums else None
+
+
+def edition_was_logged(new_text: str, prev_text: str, edition_date: str,
+                       prev_max: int | None | object = _UNSET) -> tuple[bool, str]:
     """Did this run actually append an edition to the log?
 
     The log numbers its entries and writes dates in prose ("Wed 16 Sept 2026"),
     never ISO — so matching on the ISO edition date never fires. Prefer the
     edition number, which is unambiguous and survives any date style, and fall
     back to recognising the date in the shapes the log actually uses.
-    """
-    def highest(text):
-        # Only bold headings that *begin* with "Edition", so prose references
-        # such as "**Open threads for edition 22:**" — which name an edition
-        # before it exists — are not mistaken for entries.
-        log = text.split("## Edition log", 1)[-1]
-        nums = [int(n) for n in re.findall(r"\*\*Editions?\s+(\d{1,4})", log)]
-        return max(nums) if nums else None
 
-    before, after = highest(prev_text), highest(new_text)
+    `prev_max` is the baseline the gate read from the previous spec BEFORE the
+    run touched anything. Pass it and the previous file on disk stops mattering
+    here; omit it and the baseline is parsed from prev_text as before.
+    """
+    before = highest_edition(prev_text) if prev_max is _UNSET else prev_max
+    after = highest_edition(new_text)
     if before is not None and after is not None:
         return after > before, f"highest edition {before} -> {after}"
 
@@ -311,8 +349,27 @@ def main() -> int:
     ap.add_argument("--new-spec", required=True)
     ap.add_argument("--prev-spec", required=True)
     ap.add_argument("--edition-date", required=True)
+    # Both are the gate's reading of the previous spec, taken before the run
+    # could touch it. Supplying them makes the spec checks independent of
+    # whether that file is still intact on disk; leaving them off falls back to
+    # reading it, which is what a manual invocation wants.
+    ap.add_argument("--prev-max-edition", default="",
+                    help="highest edition number in the previous spec, per the gate")
+    ap.add_argument("--prev-bytes", default="",
+                    help="size of the previous spec in bytes, per the gate")
     ap.add_argument("--repo", default=str(REPO))
     args = ap.parse_args()
+
+    # An empty string is "not supplied" — the workflow always passes the flag,
+    # and the gate leaves the value blank when the spec has no numbered log.
+    prev_max = _UNSET
+    if args.prev_max_edition.strip():
+        try:
+            prev_max = int(args.prev_max_edition)
+        except ValueError:
+            print(f"::warning::--prev-max-edition {args.prev_max_edition!r} is not "
+                  f"a number; reading the baseline off disk instead.")
+    prev_bytes = int(args.prev_bytes) if args.prev_bytes.strip().isdigit() else None
 
     repo = Path(args.repo)
     pdf_ok = verify_pdf(repo / args.pdf, repo / args.html, repo)
@@ -322,7 +379,8 @@ def main() -> int:
     house_style_notes(repo / args.pdf, repo / args.html)
     for sec in missing_sections:
         print(f"::warning::The rendered PDF is missing a locked section: {sec}")
-    spec_ok = verify_spec(repo / args.new_spec, repo / args.prev_spec, args.edition_date)
+    spec_ok = verify_spec(repo / args.new_spec, repo / args.prev_spec, args.edition_date,
+                          prev_max, prev_bytes)
 
     print(f"\n{len(ok)} passed, {len(problems)} failed")
     if not pdf_ok:

@@ -253,8 +253,55 @@ jobs:
                 Do NOT run `playwright install`.
               - matplotlib and pdftoppm are installed.
               - Do NOT run any git command. A later step commits and pushes.
+              - ${{ steps.gate.outputs.spec_path }} is READ-ONLY. Read it,
+                carry its content forward into the new spec above, and leave
+                the file itself untouched — do not edit it in place, do not
+                write to it, do not copy the new spec over it. It is the
+                baseline the next step measures your spec against, and the
+                previous edition's instructions if yours is rejected. On
+                2026-12-23 a run wrote the carried-forward spec over this path
+                as well as the new one; the two files then matched, the check
+                could not see a newly logged edition, and a correct spec was
+                discarded.
               - Verify the render before you finish: the PDF must be exactly
                 4 pages and check_refs.py must exit clean.
+
+      - name: Restore the previous spec
+        if: always() && steps.gate.outputs.should_run == 'true'
+        run: |
+          set -euo pipefail
+          PREV='${{ steps.gate.outputs.spec_path }}'
+          # The previous spec is read-only input to this run: the baseline every
+          # "vs previous" check measures against, and the instructions the next
+          # run falls back to if this run's spec is rejected. Nothing here is
+          # supposed to write to it.
+          #
+          # On 2026-12-23 something did. The generation step put the
+          # carried-forward spec at this path as well as at the new one, so
+          # verification compared the new spec against a byte-identical copy of
+          # itself, read "highest edition 90 -> 90" as "no new edition was
+          # logged", and threw away a spec that was correct — costing that
+          # edition's log entry and a day of standing-fact updates.
+          #
+          # Restoring from the index costs nothing on a well-behaved run and
+          # makes that failure impossible rather than rare. The warning matters
+          # as much as the restore: a run that quietly repairs itself teaches
+          # nobody anything.
+          if ! git ls-files --error-unmatch -- "$PREV" >/dev/null 2>&1; then
+            echo "::notice::${PREV} is not tracked by git, so there is nothing" \
+                 "to restore it from. Leaving it as it is."
+            exit 0
+          fi
+          if git diff --quiet -- "$PREV"; then
+            echo "Previous spec untouched, as expected: ${PREV}"
+            exit 0
+          fi
+          echo "::warning::This run modified ${PREV}, which is read-only input." \
+               "Restoring it from git so the spec checks measure against the" \
+               "real previous spec. The new spec is unaffected."
+          git --no-pager diff --stat -- "$PREV" || true
+          git checkout -- "$PREV"
+          echo "Restored ${PREV} from the index."
 
       - name: Report what each stage produced
         if: always() && steps.gate.outputs.should_run == 'true'
@@ -279,6 +326,8 @@ jobs:
             --html build/briefing.html \
             --new-spec "${{ steps.gate.outputs.next_spec_path }}" \
             --prev-spec "${{ steps.gate.outputs.spec_path }}" \
+            --prev-max-edition "${{ steps.gate.outputs.spec_max_edition }}" \
+            --prev-bytes "${{ steps.gate.outputs.spec_bytes }}" \
             --edition-date "${{ steps.gate.outputs.edition_date }}"
           CODE=$?
           echo "code=$CODE" >> "$GITHUB_OUTPUT"

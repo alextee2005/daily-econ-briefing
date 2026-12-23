@@ -701,9 +701,14 @@ branches on its exit code:
 | 1 | PDF bad | nothing; the run fails and alerts |
 
 Checks: the PDF exists, is ≥40 KB and exactly 4 pages; `check_refs.py` passes
-(no dangling `[n]` citations, no stray `~`); the new spec is 8–120 KB, is at
-least 60% the size of its predecessor, has an `## Edition log`, and records the
-new edition date.
+(no dangling `[n]` citations, no stray `~`); the new spec is at least 8 KB
+(there is no upper limit — see *Spec versioning*), is at least 60% the size of
+its predecessor, has an `## Edition log`, and records the new edition.
+
+"Records the new edition" means its highest edition number beats the previous
+spec's. That baseline is read by `gate.py` **before** the run starts and passed
+in as `--prev-max-edition`, not re-read from disk afterwards; `--prev-bytes`
+carries the size the same way. See *The previous spec is read-only* for why.
 
 The spec checks are structural, not editorial — Claude has free rein over the
 spec's content. What they prevent is a truncated or half-written spec becoming
@@ -769,6 +774,45 @@ versions are kept (~23 KB each).
 To roll back a bad spec, delete the offending file (or copy an older one to a
 fresh, later timestamp) and commit. To edit the spec by hand, write a new
 timestamped file rather than editing an existing one.
+
+### The previous spec is read-only
+
+A run reads the previous spec and writes a new one. It must never write to the
+previous spec's own path. That file is two things at once: the baseline every
+"vs previous" check measures against, and the instructions the next run falls
+back to if this run's spec is rejected.
+
+On **23 December 2026** a run wrote the carried-forward spec to the previous
+spec's path as well as the new one. The two files were then byte-identical, so
+verification compared the new spec against a copy of itself, found no higher
+edition number, and reported:
+
+```
+FAIL  new edition recorded in the log — highest edition 90 -> 90
+```
+
+which reads as "Claude forgot to log the edition" but was nothing of the kind —
+the spec was correct. Exit code 2 discarded it, costing edition 90's log entry
+and a day of standing-fact updates. Two other lines in the same output carried
+the same fingerprint: `100% of 146,842 bytes` and `+0 vs previous`, both
+measuring the new spec against itself.
+
+Three things now stand between that and a repeat:
+
+1. **`Restore the previous spec`** runs straight after generation. If the file
+   differs from its committed copy it is restored from the index and the step
+   emits a warning with a diffstat — loudly, because a run that quietly repairs
+   itself teaches nobody anything.
+2. **The baseline comes from the gate**, captured before the run can touch
+   anything, so even a clobbered file cannot invert the check.
+3. **The prompt says so**, naming the path and the incident.
+
+`verify_edition.py` also compares the previous spec's size on disk against the
+gate's figure and says plainly when they disagree, instead of leaving you to
+infer it from a confusing `90 -> 90`.
+
+If you see that warning, the run still shipped correctly — but something wrote
+where it should not have, and the generation step is where to look.
 
 ## Setup
 

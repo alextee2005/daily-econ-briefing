@@ -249,5 +249,48 @@ with tempfile.TemporaryDirectory() as td:
     print(f"{'PASS' if passed else 'FAIL'}  the grace sits between the primary (+20m) "
           f"and the next cron (+77m): {gate.FALLBACK_GRACE_MIN}m")
 
+# --- the edition baseline the verifier compares against ----------------------
+# Verification used to re-read the previous spec after the run to learn which
+# edition number to beat. On 2026-12-23 that file had been overwritten with the
+# new spec's content, so the comparison was new-vs-itself, saw no increase, and
+# discarded a correct spec. The gate reads the number here instead, while the
+# previous spec is still certainly the previous spec.
+with tempfile.TemporaryDirectory() as td:
+    repo = fake_repo(Path(td), ["2026-09-18"], SPEC)
+    (repo / "spec" / f"daily-economic-briefing-spec-{SPEC[0]}.md").write_text(
+        "# spec\n\n## Edition log\n\n"
+        "**Editions 1-18 (condensed):** the early run.\n\n"
+        "**Edition 19** — Mon 14 Sept 2026.\n\n"
+        "**Edition 20 (most recent — full detail)** — Tue 15 Sept 2026.\n\n"
+        "**Open threads for edition 21:** nothing that names a real entry.\n"
+    )
+    out = decide(
+        datetime.fromisoformat("2026-09-22T00:00").replace(tzinfo=timezone.utc), repo, False, None
+    )
+passed = out["spec_max_edition"] == "20"
+failures += not passed
+print(f"{'PASS' if passed else 'FAIL'}  gate reports the previous spec's highest "
+      f"edition (got {out['spec_max_edition']!r}, want '20')")
+
+# A spec with no numbered log reads as blank, not "None" — verification treats
+# blank as "no baseline supplied" and falls back to reading the file, which is
+# what a cold start needs.
+with tempfile.TemporaryDirectory() as td:
+    repo = fake_repo(Path(td), ["2026-09-18"], SPEC)
+    out = decide(
+        datetime.fromisoformat("2026-09-22T00:00").replace(tzinfo=timezone.utc), repo, False, None
+    )
+passed = out["spec_max_edition"] == ""
+failures += not passed
+print(f"{'PASS' if passed else 'FAIL'}  a spec with no numbered log reports a blank "
+      f"baseline (got {out['spec_max_edition']!r})")
+
+# The workflow passes these two straight to verify_edition.py, so a rename here
+# silently stops protecting anything.
+for key in ("spec_max_edition", "spec_bytes", "spec_path"):
+    passed = key in out
+    failures += not passed
+    print(f"{'PASS' if passed else 'FAIL'}  gate still emits {key}")
+
 print(f"\n{failures} failure(s)")
 sys.exit(1 if failures else 0)
