@@ -112,16 +112,24 @@ Three, all in `scripts/gate.py`:
 ## The pipeline
 
 ```
-gate.py ─► install toolchain ─► claude-code-action ─► verify_edition.py ─► push ─► dispatch deliver.yml ─► Telegram
+gate.py ─► install toolchain ─► claude-code-action ─► verify_edition.py ─► push ─┬► dispatch deliver.yml ─────────► Telegram
+                                                                                └► dispatch deliver-whatsapp.yml ─► WhatsApp
 ```
+
+The two delivery channels are independent: separate workflows, separate
+concurrency groups, separate recipient lists. Telegram is dispatched first and
+its step is fatal; WhatsApp is dispatched second and its step is
+`continue-on-error`, because a briefing that reached its subscribers has
+succeeded whatever the second channel did. See
+[`WHATSAPP_DELIVERY.md`](WHATSAPP_DELIVERY.md).
 
 Claude writes files only. **Every git operation is a deterministic workflow
 step**, so a bad run cannot produce a strange commit.
 
 Note that a push made with `GITHUB_TOKEN` does **not** fire another workflow's
-`push` trigger. That is why the last step invokes `deliver.yml` explicitly
-through the `workflow_dispatch` input it already exposes, rather than relying on
-the push.
+`push` trigger. That is why the delivery steps invoke `deliver.yml` and
+`deliver-whatsapp.yml` explicitly through the `workflow_dispatch` input each
+already exposes, rather than relying on the push.
 
 ## Who receives it
 
@@ -131,6 +139,13 @@ Two places, on purpose:
 |---|---|---|
 | the owner | `TELEGRAM_CHAT_ID` secret | private |
 | everyone else | the Worker's Cloudflare KV | private |
+
+WhatsApp keeps a **separate, smaller list** in the `WHATSAPP_OWNER_PHONE` and
+`WHATSAPP_RECIPIENTS` secrets, and shares none of the machinery below: no
+enrolment, no `/stop`, no entitlement, no paywall. Nothing in this section
+applies to it. A WhatsApp number cannot be derived from a Telegram chat id, so
+the lists cannot be made to agree automatically — anyone wanting both channels
+is enrolled in each. See [`WHATSAPP_DELIVERY.md`](WHATSAPP_DELIVERY.md).
 
 **The list is not in this repository.** Chat IDs are personal data and this
 repository is public, so committing them published them. They live in the KV
@@ -764,6 +779,22 @@ Repository secrets:
 | `CLAUDE_CODE_OAUTH_TOKEN` | the Claude step | `claude setup-token` locally; valid one year. Bills against the subscription, not per run. Capture it with `\| tr -d '\n'` — a truncated paste gives `401 Invalid bearer token` |
 | `TELEGRAM_BOT_TOKEN` | delivery + alerts | already set |
 | `TELEGRAM_CHAT_ID` | delivery + alerts | already set |
+| `WHATSAPP_TOKEN` | WhatsApp delivery | optional. A Meta **system user** token — the one in the dashboard expires in 24 hours |
+| `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp delivery | optional. The phone number *ID*, not the number |
+| `WHATSAPP_OWNER_PHONE` | WhatsApp delivery | optional. E.164. Sent first; its failure stops that workflow |
+| `WHATSAPP_RECIPIENTS` | WhatsApp delivery | optional. The rest, comma- or newline-separated |
+
+With `WHATSAPP_TOKEN` or `WHATSAPP_PHONE_NUMBER_ID` unset, `deliver-whatsapp.yml`
+exits with a notice and changes nothing — the channel is inert until configured,
+by design. Repository **variables** `WHATSAPP_TEMPLATE_NAME`,
+`WHATSAPP_TEMPLATE_LANG`, `WHATSAPP_TEMPLATE_ONLY` and `WHATSAPP_API_VERSION`
+tune it; without a template name it can only reach recipients inside
+WhatsApp's 24-hour window, which for a 07:17 send is usually nobody. Setting
+`WHATSAPP_OWNER_PHONE` alone, with no `WHATSAPP_RECIPIENTS`, delivers to the
+owner only — the simplest configuration, and the one to start with.
+[`WHATSAPP_SETUP.md`](WHATSAPP_SETUP.md) walks through the whole setup
+click by click. [`WHATSAPP_DELIVERY.md`](WHATSAPP_DELIVERY.md)
+explains that in full.
 
 Also required: the [Claude GitHub App](https://github.com/apps/claude) installed
 on this repository.
@@ -801,15 +832,27 @@ default branch before it can be exercised at all. Edits to `gate.py`,
 `verify_edition.py` or the vendored skill are not affected — only the workflow
 file itself is compared.
 
-Locally, three suites — the workflow runs all three before spending anything:
+Locally, one command runs everything:
 
 ```bash
-python3 scripts/test_gate.py        # schedule: DST, holidays, gaps, cron delay
-python3 scripts/test_verify.py      # spec validation, incl. the edition log
-python3 scripts/test_run_report.py  # stage detection on real failure shapes
-python3 scripts/test_subscribers.py # who receives it, and who must not
-node    worker/test.mjs             # the instant replies and the queue
+bash scripts/test_all.sh
 ```
+
+The list lives in that file and nowhere else, so a local run and a CI run
+cannot drift apart. It holds two groups, and `briefing.yml` treats them
+differently:
+
+| Group | What is in it | In the briefing run |
+|---|---|---|
+| `--core` | the schedule, output validation, failure reporting, who receives the briefing, the Worker | **Gates everything.** A failure here stops the run before a Claude run is spent |
+| `--channels` | the WhatsApp recipient list and delivery loop | Runs every morning in its own `continue-on-error` step. A failure is visible and does **not** withhold the briefing |
+
+The split exists because on 18 December 2026 a WhatsApp test failed on the
+runner — it needed PyYAML, which `requirements.txt` did not list — and because
+every later step is conditional on the self-test, no edition was produced for
+three days. The report does not depend on the WhatsApp code, so it should not
+be stopped by it. A suite in neither group is reported as unlisted rather than
+silently never running.
 
 ## Cost
 
