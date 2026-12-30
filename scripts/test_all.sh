@@ -57,6 +57,11 @@ CORE=(
   scripts/test_pick_edition.py
   scripts/test_recall_message.py
   scripts/test_entitlement.py
+  # The figure checks are CORE because they are the difference between a
+  # briefing and a briefing that needs correcting on page 1. They cannot
+  # withhold an edition themselves; this suite only pins that they still
+  # catch the edition-92 shape and still pass the edition-91 shape.
+  scripts/test_figures.py
   # The Worker answers subscribers in real time and carries its own copy of the
   # wording and the command menus; test_subscribers.py compares the two so they
   # cannot drift. This runs the Worker's own behaviour.

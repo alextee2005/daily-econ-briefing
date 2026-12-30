@@ -211,6 +211,36 @@ def house_style_notes(pdf: Path, html: Path) -> None:
               f"Annex C is a false positive here)")
 
 
+def figure_notes(html: Path) -> None:
+    """Report any figure still published against its own caveat. Advisory.
+
+    The repair step in briefing.yml runs check_figures.py --repair before this,
+    so anything left here is a finding that cannot be fixed mechanically —
+    in practice a hedged number inside 60-second-read prose. That is worth
+    saying loudly in the job summary and the alert, and it is NOT worth
+    withholding the edition over: by this point the PDF is otherwise sound, and
+    a missing briefing costs more than one over-stated figure that the body
+    text already qualifies. Preventing it belongs to the in-turn check in the
+    generation step, where there is still someone to fix it properly.
+    """
+    if not html.is_file():
+        return
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from check_figures import scan
+        findings = scan(html.read_text(encoding="utf-8", errors="replace"))
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except BaseException as exc:  # noqa: BLE001 — as house_style_notes, never fail a good run
+        print(f"  NOTE  skipped the figure check: {type(exc).__name__}")
+        return
+    for f in findings:
+        print(f"  NOTE  {f['kind']} at {f['where']} — hedged as {f['hedge']!r}")
+        print(f"::warning::A figure is published against its own caveat "
+              f"({f['where']}, hedged as {f['hedge']!r}). The edition ships; fix the "
+              f"wording or withhold the figure as \"see note\".")
+
+
 def format_warnings(pdf: Path) -> list:
     """Sections of the locked structure missing from the rendered PDF."""
     try:
@@ -377,6 +407,7 @@ def main() -> int:
     # House style: d MMM yyyy in the body, header rows in <thead>. Advisory,
     # so these run whatever the structure check found and change no outcome.
     house_style_notes(repo / args.pdf, repo / args.html)
+    figure_notes(repo / args.html)
     for sec in missing_sections:
         print(f"::warning::The rendered PDF is missing a locked section: {sec}")
     spec_ok = verify_spec(repo / args.new_spec, repo / args.prev_spec, args.edition_date,

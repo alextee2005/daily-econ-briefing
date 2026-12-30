@@ -120,6 +120,72 @@ they are not quantities:
 | `Dec 7/8` | two dates, not one number |
 | `Friday half-day` | a kind of trading session, not a measurement |
 
+## A figure you doubt is not a figure you publish
+
+**If you hedge a number in writing, that number does not appear as a figure.**
+Write the caveat in the Note column, render the Level or Chg cell as
+`see note`, and add an Annex B line. Never put a hedged number in the
+60-second read.
+
+This is the one rule with a page-1 correction behind it. Edition 92 published
+Henry Hub at `-11.80%` and Brent at `-2.68%`, and in the same table called them
+"not taken at face value" with "no independent confirmation found" — naming
+contract-roll distortion as the likely cause and publishing anyway, deferring
+verification to the following session. Edition 93 corrected both on page 1. The
+Henry Hub figure had compared January's base against February's print; Brent's
+real move was `+0.17%`, not `-2.68%`.
+
+Edition 91 had met the identical question one day earlier and answered it
+correctly: Chg read `see note`, the row said "day-over-day change is
+indeterminate pending reconciliation", and the level — a sound close — stayed.
+That edition has never needed a correction. A reader lost one cell out of
+roughly sixty figures and nothing else.
+
+So the choice is never between a wrong number and no briefing. **The unit of
+suppression is the figure, not the edition.** A briefing with one cell reading
+`see note` is a complete briefing; do not hold the report back over a doubtful
+number, and do not publish the number to avoid holding back the report.
+
+Hedging a change does not oblige you to withhold the level, and withholding one
+cell does not oblige you to withhold the row. Say in the note which figure is in
+doubt and why.
+
+`scripts/check_figures.py --html build/briefing.html` finds these before the
+render; it must exit clean before you finish.
+
+## Futures: one contract, both dates
+
+**Every futures change comes from `scripts/futures_change.py`.** Pass the dated
+contract ticker, never a continuous series:
+
+```
+python3 scripts/futures_change.py --ticker NGG27.NYM --base 2026-12-23 --compare 2026-12-24
+```
+
+A continuous series (`NG=F`, `CL=F`, `BZ=F`) stitches successive contracts
+together and rolls between them without flagging the roll, so two prints from it
+can belong to two different contracts. That is exactly how edition 92's
+`(Jan/NGF7)` label ended up over a February price. The script refuses those
+tickers rather than answering with a number that might span a roll.
+
+Every row of the commodities table already carried a contract month before this
+happened — the discipline was written down and visible. What was missing is that
+the label was *asserted*, never checked against the fetch, so it lent false
+confidence to the figure and handed the next edition a base it had no right to
+trust. The script removes the choice: a change is returned only when both dates
+come from the same ticker.
+
+When a roll is plausible, ask which contract is actually trading:
+
+```
+python3 scripts/futures_change.py --front NGF27.NYM NGG27.NYM --on 2026-12-28
+```
+
+The operational front month is the one with the volume, not the one the calendar
+names. On 28 Dec 2026 the January contract printed `$2.949` on 13 lots while
+February traded 1,923 — quoting January as "front month" would have been the
+next instance of the same family.
+
 ## The policy-rate table (Section 3)
 
 Other central banks' rates go in a table, not in prose. A paragraph that walks
