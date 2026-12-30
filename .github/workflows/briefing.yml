@@ -264,7 +264,32 @@ jobs:
                 could not see a newly logged edition, and a correct spec was
                 discarded.
               - Verify the render before you finish: the PDF must be exactly
-                4 pages and check_refs.py must exit clean.
+                4 pages, check_refs.py must exit clean, and
+                `python3 scripts/check_figures.py --html build/briefing.html`
+                must exit clean.
+              - NEVER publish a figure you have hedged. If you write that a
+                number is unconfirmed, unresolved, indeterminate, not taken at
+                face value, or a possible artefact, then that number does not
+                go in a Level or Chg cell and never goes in the 60-second
+                read. Render the cell as "see note", explain it in the Note
+                column, and add an Annex B line. Edition 91 did exactly this
+                for Henry Hub and needed no correction; edition 92 published
+                -11.80% and -2.68% while calling both unconfirmed, and
+                edition 93 had to correct them on page 1.
+              - The remedy is ALWAYS to withhold the figure, never the
+                edition. A briefing with one cell reading "see note" is a
+                complete briefing. Do not hold back the report over a doubtful
+                number, and do not publish the number to avoid holding back
+                the report — neither trade is the one to make.
+              - For every futures row in Section 4, get the day-over-day
+                change from `python3 scripts/futures_change.py --ticker
+                <DATED TICKER> --base <YYYY-MM-DD> --compare <YYYY-MM-DD>`.
+                Use the dated contract ticker (NGG27.NYM), never a continuous
+                series (NG=F), which rolls between contracts without saying
+                so — that roll is what produced edition 92's -11.80%. Use
+                `--front A B --on <date>` when a roll is plausible: the
+                operational front month is the one with the volume, not the
+                one the calendar names.
 
       - name: Restore the previous spec
         if: always() && steps.gate.outputs.should_run == 'true'
@@ -302,6 +327,43 @@ jobs:
           git --no-pager diff --stat -- "$PREV" || true
           git checkout -- "$PREV"
           echo "Restored ${PREV} from the index."
+
+      - name: Withhold any figure published against its own caveat
+        if: steps.gate.outputs.should_run == 'true'
+        run: |
+          set -uo pipefail
+          # Edition 92 published Henry Hub at -11.80% and Brent at -2.68% while
+          # saying in the same table that neither was taken at face value, and
+          # edition 93 corrected both on page 1. Edition 91 had met the same
+          # question a day earlier and printed "see note" instead — a complete
+          # briefing that never needed correcting.
+          #
+          # So the unit of suppression is the figure, not the edition. This step
+          # blanks a Level/Chg cell whose own row calls the number doubtful and
+          # re-renders. The note beside it already explains why, which is what
+          # makes the edit safe to make mechanically.
+          #
+          # It CANNOT fail the run. Every path ends 0. A number is worth
+          # withholding; a briefing is not — and this repo has already paid for
+          # the other answer once, which is why scripts/test_all.sh is split
+          # into CORE and CHANNELS. A finding it cannot repair (prose in the
+          # 60-second read) is warned about and shipped, because by then
+          # everything else in the edition is sound; preventing that case is
+          # the job of the in-turn check in the generation step above.
+          HTML=build/briefing.html
+          [ -f "$HTML" ] || { echo "::notice::no $HTML to check"; exit 0; }
+          BEFORE="$(sha256sum "$HTML" | cut -d' ' -f1)"
+          python3 scripts/check_figures.py --html "$HTML" --repair || true
+          AFTER="$(sha256sum "$HTML" | cut -d' ' -f1)"
+          if [ "$BEFORE" != "$AFTER" ]; then
+            echo "::warning::A figure was published against its own caveat and has" \
+                 "been withheld as \"see note\". Re-rendering. The edition still" \
+                 "ships; see the step log for which row."
+            node .claude/skills/daily-economic-briefing/scripts/render_pdf.js \
+              "$HTML" "${{ steps.gate.outputs.pdf_path }}" \
+              || echo "::warning::re-render failed; the previously rendered PDF stands"
+          fi
+          exit 0
 
       - name: Report what each stage produced
         if: always() && steps.gate.outputs.should_run == 'true'

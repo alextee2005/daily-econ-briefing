@@ -918,6 +918,35 @@ single-stock coverage to make room for the sector section.
   none of them is a quantity: a source tally (`25/25 sources clean` — "1.00
   sources clean" says nothing), date shorthand (`Dec 7/8` — two dates), and a
   market half-day (`Friday half-day` — a kind of session). Do not "fix" these.
+- **A figure you doubt is not a figure you publish — the one rule with a page-1
+  correction behind it.** If you hedge a number in writing (unconfirmed,
+  unresolved, indeterminate, not taken at face value, a possible artefact),
+  that number does NOT go in a Level or Chg cell and NEVER goes in the
+  60-second read. Put the caveat in the Note column, render the cell as
+  `see note`, add an Annex B line. **Edition 92 published Henry Hub at
+  -11.80% and Brent at -2.68% while calling both unconfirmed in the same
+  table — naming contract-roll distortion as the likely cause and publishing
+  anyway — and edition 93 corrected both on page 1.** Edition 91 had met the
+  identical question a day earlier, printed `see note` in Chg, kept the level,
+  and has never needed a correction. **The unit of suppression is the figure,
+  not the edition:** a briefing with one cell reading `see note` is a complete
+  briefing. Never hold the report back over a doubtful number, and never
+  publish the number to avoid holding back the report. Hedging a change does
+  not oblige you to withhold the level — say in the note which figure is in
+  doubt. Run `python3 scripts/check_figures.py --html build/briefing.html`
+  and clear it before finishing.
+- **Futures: one contract, both dates.** Every futures change comes from
+  `python3 scripts/futures_change.py --ticker NGG27.NYM --base <date>
+  --compare <date>`, using the DATED contract ticker. A continuous series
+  (`NG=F`, `CL=F`, `BZ=F`) rolls between contracts without flagging it, so two
+  of its prints can be two different contracts — that is exactly how edition
+  92's `(Jan/NGF7)` label ended up over a February price, and the script
+  refuses those tickers rather than answering across a roll. Every row already
+  carried a contract month before this happened; the label was asserted and
+  never checked against the fetch, which lent it false confidence. When a roll
+  is plausible ask `--front NGF27.NYM NGG27.NYM --on <date>`: the operational
+  front month is the one with the volume, not the one the calendar names (on
+  28 Dec 2026 January printed $2.949 on 13 lots against February's 1,923).
 - **No "So what" lines.** Interpretation lives in the 60-second read at the
   top, and inline only where a number is meaningless without it.
 - **Sources:** numbered inline references `[n]` in a small blue superscript

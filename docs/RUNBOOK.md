@@ -714,6 +714,51 @@ The spec checks are structural, not editorial — Claude has free rein over the
 spec's content. What they prevent is a truncated or half-written spec becoming
 the instructions for every future run.
 
+### Figures the edition itself doubts
+
+Edition 92 published Henry Hub at -11.80% and Brent at -2.68%, and in the same
+table called them "not taken at face value" with "no independent confirmation
+found" — naming contract-roll distortion as the likely cause and publishing
+anyway. Edition 93 corrected both on page 1. Henry Hub had compared January's
+base against February's print; Brent's real move was +0.17%.
+
+Edition 91 had met the identical question a day earlier and got it right: Chg
+read `see note`, the row said the change was indeterminate, the level stayed,
+and it has never needed a correction.
+
+So the rule is **the unit of suppression is the figure, not the edition**, and
+four things enforce it. None of them can withhold a briefing:
+
+| where | what it does |
+|---|---|
+| `format.md` + the live spec | a hedged number never appears as a figure, and never in the 60-second read |
+| `scripts/futures_change.py` | a futures change is returned only when both dates come from the same contract ticker; continuous series (`NG=F`) are refused |
+| `scripts/check_figures.py` | run inside the generation turn, like `check_refs.py` — a finding is fixed while there is still someone to fix it |
+| the `Withhold any figure…` workflow step | blanks a Level/Chg cell whose own row calls it doubtful, re-renders, and ships |
+
+The workflow step always exits 0. A finding it cannot repair mechanically — a
+hedged number inside 60-second-read prose — is warned about and shipped, and
+`verify_edition.py` repeats the warning as an advisory `NOTE`. That is
+deliberate: by then the edition is otherwise sound, and this repo has already
+paid once for a check that could stop the briefing (see *Testing*, and why
+`test_all.sh` is split into CORE and CHANNELS).
+
+**If you see `A figure was published against its own caveat`** in a run log, the
+edition shipped with that cell reading "see note". Nothing is broken; the
+generation step wrote a number it had already qualified, and the step caught it.
+Worth reading the row to see whether the source needs replacing.
+
+**To check a futures move by hand:**
+
+```bash
+python3 scripts/futures_change.py --ticker NGG27.NYM --base 2026-12-23 --compare 2026-12-24
+python3 scripts/futures_change.py --front NGF27.NYM NGG27.NYM --on 2026-12-28
+```
+
+Exit 0 means a change was computed, 3 means indeterminate (publish as "see
+note"), 2 means the request was refused — a continuous series, or a ticker with
+no month letter. Never 1.
+
 ## Diagnosing a run
 
 Every run writes a **stage table to the job summary** (the Actions run page,
