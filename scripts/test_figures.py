@@ -172,6 +172,30 @@ fr = CF.scan(ROLLING)
 ok("a contract label over a continuous series is caught",
    any(x["kind"] == "contract-label-over-continuous-series" for x in fr), str(fr))
 
+# --- false-positive guard: an unknown CAUSE is not a doubtful NUMBER --------
+# Edition 90's real item 2. The -7.36% was correct and was never corrected;
+# "unresolved" described why the stock moved, not whether the figure was right.
+# An earlier hedge list flagged this, and the cheapest way for the generation
+# step to clear such a flag is to delete the word "unresolved" — which would
+# train the briefing out of admitting what it does not know. Replaying the list
+# over seven real editions is what surfaced it.
+ED90_ITEM = """
+<h2>60-second read</h2>
+<ol>
+<li>Quantum names took the session's sharpest hits (Rigetti -10.88%, IonQ -9.74%);
+    Ciena plunged -7.36% with no catalyst found anywhere, a new unresolved
+    single-stock thread.</li>
+</ol>
+<h2>1. Market recap</h2>
+"""
+ok("an unexplained move honestly labelled is not flagged",
+   not CF.scan(ED90_ITEM), str(CF.scan(ED90_ITEM)))
+
+# And the edition-92 item must still be caught after that narrowing.
+ok("edition 92's item 2 is still caught by claims about the number itself",
+   [x for x in CF.scan(SIXTY) if x["kind"] == "hedged-figure-in-60-second-read"],
+   str(CF.scan(SIXTY)))
+
 # --- false-positive guard ---------------------------------------------------
 PROSE = """
 <table>

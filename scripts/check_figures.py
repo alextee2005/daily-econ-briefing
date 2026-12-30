@@ -41,6 +41,21 @@ from pathlib import Path
 # Drawn from the wording editions 91 and 92 actually used, not invented. If a
 # row says one of these, the edition has told its reader the figure is doubtful,
 # and a doubtful figure does not belong in a Level or Chg cell.
+# Every entry here says "this NUMBER may be wrong". Words that say "this CAUSE
+# is unknown" are deliberately absent, and that distinction was not obvious
+# until the list was replayed over seven real editions: "unresolved",
+# "unconfirmed" and "not confirmed" flagged edition 90, whose item 2 read
+# "Ciena plunged -7.36% with no catalyst found anywhere, a new unresolved
+# single-stock thread". The -7.36% was right and was never corrected; what was
+# unresolved was why the stock moved.
+#
+# Flagging that would have been worse than not checking at all. The remedy the
+# generation step is handed is "withhold the figure or drop the hedge", and on
+# a sentence like Ciena's the cheap way to clear it is to delete the word
+# "unresolved" — training the briefing out of saying plainly that it does not
+# know something. An unexplained move honestly labelled is good practice, not a
+# defect. Edition 92 is still caught here by "contract-roll distortion" and
+# "treated with caution", which are claims about the number itself.
 HEDGES = [
     "not taken at face value",
     "no independent confirmation",
@@ -51,10 +66,7 @@ HEDGES = [
     "treated with caution",
     "caution flag",
     "indeterminate",
-    "unresolved",
     "unverified",
-    "not confirmed",
-    "unconfirmed",
     "may be a genuine",
     "possible front-month",
     "contract-roll artifact",
