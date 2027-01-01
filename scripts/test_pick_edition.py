@@ -4,6 +4,11 @@ The case that matters most is the first one: a byte sort over this
 repository's two filename conventions returns the 7 September 2026 edition
 and keeps returning it forever, which is what every subscriber received on
 22 October.
+
+That case is now pinned to a fixed pair of filenames. Asserting it against the
+live editions/ directory worked only while every dashed filename was a 2026
+one, and broke at midnight on 1 January 2027 — see the comment on
+FOOLS_A_BYTE_SORT.
 """
 
 import sys
@@ -23,16 +28,38 @@ def check(label, passed, detail=""):
     print(f"{'PASS' if passed else 'FAIL'}  {label}{f' — {detail}' if detail else ''}")
 
 
-# --- the actual misdelivery, reproduced from the real filenames -------------
+# --- the actual misdelivery, reproduced on a fixed pair ---------------------
+# The bug is demonstrated on these two names rather than on whatever is in
+# editions/ today. "-" is 0x2D and "0" is 0x30, so a dashed 2026 filename sorts
+# BELOW an undashed one and a byte sort keeps returning 7 September 2026.
+#
+# This used to assert the same thing about the real directory, and that held
+# only while every dashed filename was a 2026 one. At 2027-01-01 it stopped:
+# "2027-" sorts above "2026", the byte sort finally landed on a new-convention
+# file, and the assertion failed — on a function that was working perfectly.
+# That failure took out step 5 of briefing.yml, which gates every later step,
+# so it would have cost Monday's edition. A test that encodes a passing
+# property of today's data expires without warning, and a CORE test that
+# expires stops the product.
+FOOLS_A_BYTE_SORT = [
+    "editions/Daily_Economic_Briefing_20260907.pdf",
+    "editions/Daily_Economic_Briefing_2026-12-31.pdf",
+]
+check("a byte sort picks the older file when the conventions mix (the bug)",
+      "20260907" in sorted(FOOLS_A_BYTE_SORT)[-1],
+      Path(sorted(FOOLS_A_BYTE_SORT)[-1]).name)
+check("newest() is not fooled by it",
+      edition_date(newest(FOOLS_A_BYTE_SORT)) == date(2026, 12, 31),
+      Path(newest(FOOLS_A_BYTE_SORT)).name)
+
+# The real directory is still exercised, but only for properties that cannot
+# expire: that both conventions are present, and that newest() agrees with the
+# genuine maximum whatever the mix happens to be.
 REAL = sorted(str(p.relative_to(REPO)) for p in (REPO / "editions").glob("*.pdf"))
 check("the repository really does mix both naming conventions",
       any("-" in Path(p).stem.split("_")[-1] for p in REAL)
       and any("-" not in Path(p).stem.split("_")[-1] for p in REAL))
-
-byte_sorted = sorted(REAL)[-1]
-check("a byte sort still picks the old-convention file (the bug)",
-      "20260907" in byte_sorted, Path(byte_sorted).name)
-check("newest() picks the genuinely latest edition instead",
+check("newest() picks the genuinely latest edition in the real repository",
       edition_date(newest(REAL)) == max(d for p in REAL if (d := edition_date(p))),
       Path(newest(REAL)).name)
 
